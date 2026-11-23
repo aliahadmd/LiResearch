@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { AtSign, BookOpen, Check, Command, ExternalLink, Github, Info, Mail, Minus, Palette, Plus, RotateCcw, X } from 'lucide-react'
+import { AtSign, BookOpen, Check, Command, ExternalLink, Film, Github, Info, Mail, Minus, Palette, Plus, RotateCcw, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import packageMetadata from '../../../../package.json'
-import type { AppSettings } from '@shared/contracts'
+import type { AppSettings, VideoMediaCapabilities } from '@shared/contracts'
 import {
   DEFAULT_READING_SETTINGS,
   READING_FONT_SIZE_MAX,
@@ -27,7 +27,7 @@ interface SettingsDialogProps {
   onShowTutorial?(): void
 }
 
-type SettingsCategory = 'appearance' | 'reading' | 'shortcuts' | 'about'
+type SettingsCategory = 'appearance' | 'reading' | 'shortcuts' | 'video' | 'about'
 
 interface SettingsCategoryDefinition {
   id: SettingsCategory
@@ -60,6 +60,12 @@ const SETTINGS_CATEGORIES: SettingsCategoryDefinition[] = [
     label: 'Keyboard shortcuts',
     description: 'Move through your workspace without leaving the keyboard.',
     icon: Command
+  },
+  {
+    id: 'video',
+    label: 'Video',
+    description: 'Control continuous playback, resume behavior, and hardware decoding.',
+    icon: Film
   },
   {
     id: 'about',
@@ -278,6 +284,12 @@ export function SettingsDialog({ open, onOpenChange, onShowTutorial }: SettingsD
               )}
               {activeCategory === 'shortcuts' && (
                 <ShortcutSettings />
+              )}
+              {activeCategory === 'video' && (
+                <VideoSettings
+                  settings={settings}
+                  onUpdate={(next) => void updateSettings(next)}
+                />
               )}
               {activeCategory === 'about' && (
                 <AboutSettings onShowTutorial={onShowTutorial
@@ -608,6 +620,111 @@ function ShortcutSettings(): React.JSX.Element {
           </div>
       ))}
     </dl>
+  )
+}
+
+function VideoSettings({
+  settings,
+  onUpdate
+}: {
+  settings: AppSettings
+  onUpdate(next: Partial<AppSettings>): void
+}): React.JSX.Element {
+  const [capabilities, setCapabilities] = useState<VideoMediaCapabilities | null>(null)
+
+  useEffect(() => {
+    let active = true
+    void window.liresearch.video?.getCapabilities?.().then((result) => {
+      if (active && result?.ok) setCapabilities(result.value)
+    })
+    return () => { active = false }
+  }, [])
+
+  const restartNeeded = capabilities !== null &&
+    capabilities.hardwareAccelerationRequested !== settings.videoHardwareAcceleration
+
+  return (
+    <div className="divide-y divide-border">
+      <section className="flex items-start justify-between gap-4 py-5">
+        <div className="min-w-0">
+          <h3 className="m-0 text-[13px] font-[620] text-foreground">Continue to next file</h3>
+          <p className="mt-1.5 mb-0 max-w-[440px] text-[12px] leading-[1.55] text-foreground-muted">
+            When a video finishes, automatically count down 5 seconds and continue to the next video in the same folder. You can also toggle this directly inside the video player.
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={settings.videoAutoPlayNext}
+          aria-label="Continue to next file"
+          onClick={() => onUpdate({ videoAutoPlayNext: !settings.videoAutoPlayNext })}
+          className={cn(
+            'relative mt-0.5 inline-flex h-6 w-10 shrink-0 items-center rounded-full border transition-colors',
+            settings.videoAutoPlayNext
+              ? 'border-accent bg-accent'
+              : 'border-border-strong bg-surface-muted'
+          )}
+        >
+          <span
+            className={cn(
+              'block h-4 w-4 rounded-full bg-white shadow-xs transition-transform duration-150 ease-fluid-out',
+              settings.videoAutoPlayNext ? 'translate-x-[20px]' : 'translate-x-[3px]'
+            )}
+          />
+        </button>
+      </section>
+
+      <section className="flex items-start justify-between gap-4 py-5">
+        <div className="min-w-0">
+          <h3 className="m-0 text-[13px] font-[620] text-foreground">Hardware video decoding</h3>
+          <p className="mt-1.5 mb-0 max-w-[440px] text-[12px] leading-[1.55] text-foreground-muted">
+            Use Apple silicon GPU acceleration (macOS VideoToolbox) when available for cooler, smoother high-resolution playback.
+          </p>
+          {capabilities && (
+            <p className="mt-2 mb-0 text-[11px] font-medium text-foreground-soft">
+              Current decoder:{' '}
+              <span className="font-mono text-foreground">
+                {capabilities.hardwareDecodeActive
+                  ? `Hardware (${capabilities.hardwareDecodeStatus})`
+                  : `Software (${capabilities.hardwareDecodeStatus})`}
+              </span>
+            </p>
+          )}
+          {restartNeeded && (
+            <p className="mt-1.5 mb-0 text-[11px] font-medium text-warning">
+              Restart LiResearch for this hardware decoding change to take effect.
+            </p>
+          )}
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={settings.videoHardwareAcceleration}
+          aria-label="Hardware video decoding"
+          onClick={() => onUpdate({ videoHardwareAcceleration: !settings.videoHardwareAcceleration })}
+          className={cn(
+            'relative mt-0.5 inline-flex h-6 w-10 shrink-0 items-center rounded-full border transition-colors',
+            settings.videoHardwareAcceleration
+              ? 'border-accent bg-accent'
+              : 'border-border-strong bg-surface-muted'
+          )}
+        >
+          <span
+            className={cn(
+              'block h-4 w-4 rounded-full bg-white shadow-xs transition-transform duration-150 ease-fluid-out',
+              settings.videoHardwareAcceleration ? 'translate-x-[20px]' : 'translate-x-[3px]'
+            )}
+          />
+        </button>
+      </section>
+
+      <section className="py-5">
+        <h3 className="m-0 text-[13px] font-[620] text-foreground">Resume &amp; power</h3>
+        <p className="mt-1.5 mb-0 max-w-[460px] text-[12px] leading-[1.55] text-foreground-muted">
+          Unfinished videos automatically resume where you left off (finished videos reset to 00:00). Display sleep is paused only while a video is actively playing.
+        </p>
+      </section>
+    </div>
   )
 }
 

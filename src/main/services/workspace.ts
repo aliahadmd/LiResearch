@@ -42,6 +42,8 @@ import type {
   UpdateProjectRequest,
   VideoNotesState,
   VideoPlaybackState,
+  VideoPlaylistItem,
+  VideoPlaylistState,
   VideoSubtitleTrack,
   WorkspaceTreeNode
 } from '@shared/contracts'
@@ -1067,6 +1069,132 @@ export class WorkspaceService {
     const tracked = this.requireTrackedFile(request.fileId)
     if (tracked.documentKind !== 'video') return
     this.database.setVideoPlaybackState(tracked.id, request.positionSeconds, request.playbackRate)
+  }
+
+  async listVideoPlaylist(fileId: string): Promise<VideoPlaylistState> {
+    const environmentId = this.requireEnvironment()
+    const tracked = this.requireTrackedFile(fileId)
+    if (tracked.documentKind !== 'video') {
+      throw new DesktopError('INVALID_FILE', 'Playlists are only available for video files.')
+    }
+    const safeVideoPath = await this.resolveTrackedDocumentPath(tracked)
+    const videoDir = dirname(safeVideoPath)
+    const project = tracked.projectId ? this.database.getProject(tracked.projectId) ?? null : null
+    const authorityRoot = project ? await realpath(project.path) : videoDir
+    if (!isPathInside(authorityRoot, videoDir)) {
+      throw new DesktopError('INVALID_PATH', 'The video folder points outside the allowed project directory.')
+    }
+
+    const entries = await readdir(videoDir, { withFileTypes: true }).catch(() => [])
+    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+    const videoNames = entries
+      .filter((entry) => !entry.isSymbolicLink() && entry.isFile() && documentKindFromName(entry.name) === 'video')
+      .map((entry) => entry.name)
+      .sort((left, right) => collator.compare(left, right))
+      .slice(0, 500)
+
+    const currentName = basename(safeVideoPath)
+    const items: VideoPlaylistItem[] = []
+    let currentIndex = -1
+
+    for (const name of videoNames) {
+      const candidatePath = resolve(videoDir, name)
+      if (!isPathInside(authorityRoot, candidatePath)) continue
+      const isCurrent = name === currentName
+      if (isCurrent) currentIndex = items.length
+      const siblingTracked = this.database.findTrackedFile(environmentId, candidatePath)
+      const playback = siblingTracked ? this.database.getVideoPlaybackState(siblingTracked.id) : null
+      const resumePositionSeconds = playback && playback.positionSeconds > 1
+        ? playback.positionSeconds
+        : undefined
+      items.push({
+        name,
+        current: isCurrent,
+        ...(resumePositionSeconds !== undefined ? { resumePositionSeconds } : {})
+      })
+    }
+
+    if (currentIndex === -1) {
+      currentIndex = 0
+      items.unshift({ name: currentName, current: true })
+    }
+
+    return {
+      folderLabel: basename(videoDir) || 'Folder',
+      currentIndex,
+      items
+    }
+  }
+
+  async openSiblingVideo(fileId: string, siblingName: string): Promise<DocumentSnapshot> {
+    if (!siblingName || siblingName === '.' || siblingName === '..' || /[\\/\0]/.test(siblingName)) {
+      throw new DesktopError('INVALID_PATH', 'Sibling filename is invalid.')
+    }
+    if (documentKindFromName(siblingName) !== 'video') {
+      throw new DesktopError('INVALID_FILE', 'Only supported video files can be opened from the video playlist.')
+    }
+    const tracked = this.requireTrackedFile(fileId)
+    if (tracked.documentKind !== 'video') {
+      throw new DesktopError('INVALID_FILE', 'Sibling playlist navigation is only available for video files.')
+    }
+    const safeVideoPath = await this.resolveTrackedDocumentPath(tracked)
+    const videoDir = dirname(safeVideoPath)
+    const project = tracked.projectId ? this.database.getProject(tracked.projectId) ?? null : null
+    const authorityRoot = project ? await realpath(project.path) : videoDir
+    const candidatePath = resolve(videoDir, siblingName)
+    if (!isPathInside(authorityRoot, candidatePath)) {
+      throw new DesktopError('INVALID_PATH', 'The requested video points outside the allowed folder.')
+    }
+    const candidateStats = await lstat(candidatePath).catch(() => null)
+    if (!candidateStats || candidateStats.isSymbolicLink() || !candidateStats.isFile()) {
+      throw new DesktopError('NOT_FOUND', `Could not find ${siblingName} in this folder.`)
+    }
+    const canonicalSibling = await realpath(candidatePath)
+    if (!isPathInside(authorityRoot, canonicalSibling)) {
+      throw new DesktopError('INVALID_PATH', 'The requested video points outside the allowed folder.')
+    }
+    if (project) {
+      const relativePath = toPosixPath(relative(authorityRoot, canonicalSibling))
+      return this.openDocument({ kind: 'project', projectId: project.id, relativePath })
+    }
+    return this.openAbsoluteDocument(canonicalSibling)
+  }
+
+  async readExternalSubtitleFile(filePath: string): Promise<VideoSubtitleTrack> {
+    const ext = extname(filePath).toLowerCase()
+    if (ext !== '.vtt' && ext !== '.srt') {
+      throw new DesktopError('INVALID_FILE', 'Only .vtt and .srt subtitle files are supported.')
+    }
+    const stats = await lstat(filePath).catch(() => null)
+    if (!stats || stats.isSymbolicLink() || !stats.isFile()) {
+      throw new DesktopError('NOT_FOUND', 'The selected subtitle file could not be read.')
+    }
+    if (stats.size === 0 || stats.size > MAX_VIDEO_SUBTITLE_BYTES) {
+      throw new DesktopError('INVALID_FILE', 'Subtitle files must be non-empty and under 5 MB.')
+    }
+    const canonical = await realpath(filePath)
+    const buffer = await readFile(canonical)
+    const decoded = decodeMarkdown(buffer).content
+    const format: 'vtt' | 'srt' = ext === '.vtt' ? 'vtt' : 'srt'
+    let vttContent: string
+    if (format === 'vtt') {
+      if (!/^WEBVTT(?:\s|$)/u.test(decoded.trimStart())) {
+        throw new DesktopError('INVALID_FILE', 'The selected .vtt file does not start with a valid WEBVTT header.')
+      }
+      vttContent = decoded
+    } else {
+      vttContent = convertSrtToWebVtt(decoded)
+      if (vttContent.trim() === 'WEBVTT') {
+        throw new DesktopError('INVALID_FILE', 'No valid SRT cues were found in the selected subtitle file.')
+      }
+    }
+    const label = `${basename(canonical)} (External)`
+    return {
+      id: `external:${format}:${Date.now()}:${basename(canonical).toLowerCase()}`,
+      label,
+      format,
+      vttContent
+    }
   }
 
   async close(): Promise<void> {

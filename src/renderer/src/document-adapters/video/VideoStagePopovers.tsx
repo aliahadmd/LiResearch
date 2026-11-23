@@ -2,7 +2,9 @@ import { memo } from 'react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import * as Popover from '@radix-ui/react-popover'
 import {
+  Cpu,
   Download,
+  FolderOpen,
   HelpCircle,
   RotateCw,
   SlidersHorizontal,
@@ -15,6 +17,7 @@ import {
   dropdownItemClasses,
   dropdownLabelClasses
 } from '@renderer/lib/ui-styles'
+import type { VideoMediaCapabilities } from '@shared/contracts'
 import {
   AUDIO_GAIN_PRESETS,
   VIDEO_SHORTCUTS,
@@ -31,11 +34,14 @@ interface VideoStagePopoversProps {
   videoDimensions: { width: number; height: number }
   subtitleCount: number
   bookmarkCount: number
+  capabilities: VideoMediaCapabilities | null
+  playbackQuality: { dropped: number; total: number } | null
   onAudioGainChange(gain: number): void
   onMonoAudioChange(mono: boolean): void
   onZoomChange(zoom: number): void
   onRotate(): void
   onResetView(): void
+  onLoadExternalSubtitle(): void
   onExportChapters(format: 'youtube' | 'vtt' | 'csv'): void
 }
 
@@ -48,11 +54,14 @@ export const VideoStagePopovers = memo(function VideoStagePopovers({
   videoDimensions,
   subtitleCount,
   bookmarkCount,
+  capabilities,
+  playbackQuality,
   onAudioGainChange,
   onMonoAudioChange,
   onZoomChange,
   onRotate,
   onResetView,
+  onLoadExternalSubtitle,
   onExportChapters
 }: VideoStagePopoversProps): React.JSX.Element {
   const controlBtn = cn(
@@ -67,7 +76,7 @@ export const VideoStagePopovers = memo(function VideoStagePopovers({
 
   return (
     <div className="flex shrink-0 items-center gap-0.5">
-      {/* Audio boost & mono downmix + video stage zoom/rotate popover */}
+      {/* Audio boost, stage zoom/rotate, external subtitles & hardware decoder diagnostics */}
       <Popover.Root>
         <Popover.Trigger asChild>
           <button
@@ -78,14 +87,14 @@ export const VideoStagePopovers = memo(function VideoStagePopovers({
                 (fullscreen ? 'bg-white/20 text-white' : 'bg-accent-soft text-accent')
             )}
             aria-label="Audio and video adjustments"
-            title="Audio boost, zoom & rotate"
+            title="Audio boost, zoom, subtitles & hardware decode info"
           >
             <SlidersHorizontal size={14} />
           </button>
         </Popover.Trigger>
         <Popover.Portal>
           <Popover.Content
-            className={cn(dropdownContentClasses, 'w-[252px] p-3 outline-none')}
+            className={cn(dropdownContentClasses, 'w-[266px] p-3 outline-none')}
             side="top"
             align="end"
             sideOffset={8}
@@ -174,19 +183,66 @@ export const VideoStagePopovers = memo(function VideoStagePopovers({
                   <RotateCw size={12} />
                   Rotate 90° ({rotation}°)
                 </button>
-                {videoDimensions.width > 0 && (
-                  <span className="font-mono text-[10px] text-foreground-muted tabular-nums">
+                <button
+                  type="button"
+                  onClick={onLoadExternalSubtitle}
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-surface px-2 text-[11px] font-medium text-foreground-soft transition-[transform,background-color,color] duration-[140ms] active:scale-[.97] hover:bg-surface-hover hover:text-foreground"
+                  title="Load an external .srt or .vtt subtitle file"
+                >
+                  <FolderOpen size={12} />
+                  Subtitles…
+                </button>
+              </div>
+            </div>
+
+            <div className="my-2.5 h-px bg-border" />
+
+            {/* Hardware decode & live playback telemetry */}
+            <div className="grid gap-1 text-[10px] text-foreground-muted">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1 font-medium text-foreground-soft">
+                  <Cpu size={11} className="text-accent" />
+                  Decoding
+                </span>
+                <span
+                  className={cn(
+                    'rounded-full px-1.5 py-0.5 font-mono text-[10px] font-medium',
+                    capabilities?.hardwareDecodeActive
+                      ? 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-300'
+                      : 'bg-surface text-foreground-muted'
+                  )}
+                >
+                  {capabilities
+                    ? capabilities.hardwareDecodeActive
+                      ? 'Hardware (GPU)'
+                      : 'Software'
+                    : 'Auto'}
+                </span>
+              </div>
+              {videoDimensions.width > 0 && (
+                <div className="flex items-center justify-between gap-2">
+                  <span>Resolution</span>
+                  <span className="font-mono tabular-nums text-foreground-soft">
                     {videoDimensions.width}×{videoDimensions.height}
                     {formatAspectRatio(videoDimensions.width, videoDimensions.height)
                       ? ` · ${formatAspectRatio(videoDimensions.width, videoDimensions.height)}`
                       : ''}
                   </span>
-                )}
-              </div>
+                </div>
+              )}
+              {playbackQuality && playbackQuality.total > 0 && (
+                <div className="flex items-center justify-between gap-2">
+                  <span>Dropped frames</span>
+                  <span className="font-mono tabular-nums text-foreground-soft">
+                    {playbackQuality.dropped.toLocaleString()} / {playbackQuality.total.toLocaleString()}
+                  </span>
+                </div>
+              )}
               {subtitleCount > 0 && (
-                <p className="mt-2 mb-0 text-[10px] text-foreground-muted">
-                  {subtitleCount} subtitle {subtitleCount === 1 ? 'track' : 'tracks'} loaded
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <span>Subtitle tracks</span>
+                  <span className="font-mono tabular-nums text-foreground-soft">{subtitleCount}</span>
+                </div>
               )}
             </div>
           </Popover.Content>
@@ -249,7 +305,7 @@ export const VideoStagePopovers = memo(function VideoStagePopovers({
         </Popover.Trigger>
         <Popover.Portal>
           <Popover.Content
-            className={cn(dropdownContentClasses, 'w-[280px] p-3 outline-none')}
+            className={cn(dropdownContentClasses, 'w-[288px] p-3 outline-none')}
             side="top"
             align="end"
             sideOffset={8}

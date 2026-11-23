@@ -119,7 +119,12 @@ const api: LiResearchApi = {
     openNotesDocument: (fileId, preferredProjectId) =>
       ipcRenderer.invoke(IPC.videoOpenNotesDocument, { fileId, preferredProjectId }),
     getPlaybackState: (fileId) => ipcRenderer.invoke(IPC.videoGetPlaybackState, fileId),
-    savePlaybackState: (request) => ipcRenderer.invoke(IPC.videoSavePlaybackState, request)
+    savePlaybackState: (request) => ipcRenderer.invoke(IPC.videoSavePlaybackState, request),
+    listPlaylist: (fileId) => ipcRenderer.invoke(IPC.videoListPlaylist, fileId),
+    openSibling: (request) => ipcRenderer.invoke(IPC.videoOpenSibling, request),
+    pickSubtitle: () => ipcRenderer.invoke(IPC.videoPickSubtitle),
+    setPlaying: (playing) => ipcRenderer.invoke(IPC.videoSetPlaying, playing),
+    getCapabilities: () => ipcRenderer.invoke(IPC.videoGetCapabilities)
   },
   files: {
     create: (request) => ipcRenderer.invoke(IPC.createEntry, request),

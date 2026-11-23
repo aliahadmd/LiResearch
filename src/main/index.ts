@@ -9,19 +9,26 @@ import {
   Menu,
   net,
   nativeTheme,
+  powerSaveBlocker,
   protocol,
   screen,
   session,
   type MenuItemConstructorOptions
 } from 'electron'
-import { AppDatabase } from '@main/services/database'
+import { AppDatabase, readHardwareAccelerationPreference } from '@main/services/database'
 import { ExportService } from '@main/services/export'
 import { GlobalSearchService } from '@main/services/global-search'
 import { createRangeMediaResponse } from '@main/services/media-stream'
 import { resolveUserDataPolicy } from '@main/services/user-data-policy'
 import { WorkspaceService } from '@main/services/workspace'
 import { hasOpenFileDialog, registerIpc } from '@main/ipc'
-import { IPC, type CloseReason, type DocumentSnapshot, type OpenFileRequest } from '@shared/contracts'
+import {
+  IPC,
+  type CloseReason,
+  type DocumentSnapshot,
+  type OpenFileRequest,
+  type VideoMediaCapabilities
+} from '@shared/contracts'
 import { documentKindFromName, isSupportedDocumentName } from '@shared/documents'
 
 const mainBundleDirectory = import.meta.dirname
@@ -89,6 +96,38 @@ const userDataPolicy = resolveUserDataPolicy({
 })
 if (userDataPolicy.userDataPath) app.setPath('userData', userDataPolicy.userDataPath)
 
+const hardwareAccelerationRequested = readHardwareAccelerationPreference(app.getPath('userData'))
+if (!hardwareAccelerationRequested) {
+  app.disableHardwareAcceleration()
+}
+
+let videoSleepBlockerId: number | null = null
+
+function setVideoPlaying(playing: boolean): void {
+  if (playing) {
+    if (videoSleepBlockerId === null || !powerSaveBlocker.isStarted(videoSleepBlockerId)) {
+      videoSleepBlockerId = powerSaveBlocker.start('prevent-display-sleep')
+    }
+  } else if (videoSleepBlockerId !== null) {
+    if (powerSaveBlocker.isStarted(videoSleepBlockerId)) {
+      powerSaveBlocker.stop(videoSleepBlockerId)
+    }
+    videoSleepBlockerId = null
+  }
+}
+
+function getVideoCapabilities(): VideoMediaCapabilities {
+  const status = app.getGPUFeatureStatus()
+  const videoDecode = status.video_decode || (hardwareAccelerationRequested ? 'enabled' : 'disabled_software')
+  const hardwareDecodeActive = hardwareAccelerationRequested &&
+    !/disabled|unavailable|software/i.test(videoDecode)
+  return {
+    hardwareAccelerationRequested,
+    hardwareDecodeStatus: videoDecode,
+    hardwareDecodeActive
+  }
+}
+
 function extractDocumentPath(argv: string[]): string | null {
   return argv.find((argument) => isSupportedDocumentName(argument)) ?? null
 }
@@ -134,7 +173,9 @@ void app.whenReady().then(async () => {
     getWindow: () => mainWindow,
     getPendingOpenRequests: () => [...pendingOpenRequests],
     acceptSystemOpenFile,
-    completeClose
+    completeClose,
+    setVideoPlaying,
+    getVideoCapabilities
   })
   registerAssetProtocol(workspace)
   registerDocumentProtocol(workspace)
@@ -247,6 +288,7 @@ function createWindow(): void {
   })
   mainWindow.on('closed', () => {
     globalSearch?.cancelActive(false)
+    setVideoPlaying(false)
     mainWindow = null
   })
 }
@@ -580,6 +622,7 @@ async function finishQuit(): Promise<void> {
   allowApplicationQuit = true
   allowWindowClose = true
   quitting = true
+  setVideoPlaying(false)
   if (!servicesClosed) {
     servicesClosed = true
     globalSearch?.close()

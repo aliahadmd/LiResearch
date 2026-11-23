@@ -182,8 +182,8 @@ export const formats: ReadonlyArray<{
 		name: "Video",
 		extension: ".mp4",
 		color: "#a855f7",
-		summary: "Play local recordings with timestamped Markdown notes.",
-		abilities: ["Timestamp & clip bookmarks", "Interactive SRT/VTT transcripts", "Frame snapshots & audio boost"],
+		summary: "Play local recordings with folder queues, smart resume, and Markdown notes.",
+		abilities: ["Timestamp & clip bookmarks", "Auto-next queue & smart resume", "SRT/VTT subtitles & GPU decode"],
 	},
 ];
 

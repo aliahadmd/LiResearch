@@ -76,6 +76,13 @@ interface AppState {
   openDocument(target: DocumentTarget): Promise<void>
   openRelativeDocument(fileId: string, target: string): Promise<void>
   openVideoNotes(fileId: string, preferredProjectId?: string): Promise<void>
+  openSiblingVideo(
+    fileId: string,
+    siblingName: string,
+    options?: { autoPlay?: boolean; playbackRate?: number }
+  ): Promise<void>
+  pendingVideoAutoPlay: { fileId: string; playbackRate?: number } | null
+  consumePendingVideoAutoPlay(fileId: string): { playbackRate?: number } | null
   openSearchMatch(
     match: GlobalSearchMatch,
     query: string,
@@ -133,6 +140,8 @@ let settingsWriteQueue: Promise<Awaited<ReturnType<typeof window.liresearch.sett
     sidebarWidth: 320,
     sidebarCollapsed: false,
     completedOnboardingVersion: 0,
+    videoAutoPlayNext: true,
+    videoHardwareAcceleration: true,
     ...DEFAULT_READING_SETTINGS
   }
 })
@@ -481,6 +490,8 @@ export const useAppStore = create<AppState>((set, get) => {
       sidebarWidth: 320,
       sidebarCollapsed: false,
       completedOnboardingVersion: 0,
+      videoAutoPlayNext: true,
+      videoHardwareAcceleration: true,
       ...DEFAULT_READING_SETTINGS
     },
     persistedSettings: {
@@ -490,6 +501,8 @@ export const useAppStore = create<AppState>((set, get) => {
       sidebarWidth: 320,
       sidebarCollapsed: false,
       completedOnboardingVersion: 0,
+      videoAutoPlayNext: true,
+      videoHardwareAcceleration: true,
       ...DEFAULT_READING_SETTINGS
     },
     editing: false,
@@ -503,6 +516,7 @@ export const useAppStore = create<AppState>((set, get) => {
     selectedProjectId: null,
     selectedFolderPath: '',
     notesSyncVersion: 0,
+    pendingVideoAutoPlay: null,
 
     async initialize() {
       if (initializePromise) return initializePromise
@@ -788,6 +802,27 @@ export const useAppStore = create<AppState>((set, get) => {
       const result = await window.liresearch.video.openNotesDocument(fileId, preferredProjectId)
       if (!result.ok) return withoutCancelled(result.error)
       await ingestDocument(result.value)
+    },
+
+    async openSiblingVideo(fileId, siblingName, options) {
+      const result = await window.liresearch.video.openSibling({ fileId, siblingName })
+      if (!result.ok) return withoutCancelled(result.error)
+      if (options?.autoPlay) {
+        set({
+          pendingVideoAutoPlay: {
+            fileId: result.value.id,
+            playbackRate: options.playbackRate
+          }
+        })
+      }
+      await ingestDocument(result.value)
+    },
+
+    consumePendingVideoAutoPlay(fileId) {
+      const pending = get().pendingVideoAutoPlay
+      if (!pending || pending.fileId !== fileId) return null
+      set({ pendingVideoAutoPlay: null })
+      return { playbackRate: pending.playbackRate }
     },
 
     async openSearchMatch(match, query, matchCase, wholeWord) {

@@ -14,16 +14,27 @@ const defaultSettings: AppSettings = {
   sidebarWidth: 320,
   sidebarCollapsed: false,
   completedOnboardingVersion: 1,
+  videoAutoPlayNext: true,
+  videoHardwareAcceleration: true,
   ...DEFAULT_READING_SETTINGS
 }
 
 describe('settings dialog', () => {
   const update = vi.fn()
   const openExternal = vi.fn()
+  const getCapabilities = vi.fn()
 
   beforeEach(() => {
     update.mockImplementation(async (settings: AppSettings) => ({ ok: true, value: settings }))
     openExternal.mockResolvedValue({ ok: true, value: undefined })
+    getCapabilities.mockResolvedValue({
+      ok: true,
+      value: {
+        hardwareAccelerationRequested: true,
+        hardwareDecodeStatus: 'enabled',
+        hardwareDecodeActive: true
+      }
+    })
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
       callback(performance.now())
       return 1
@@ -35,6 +46,7 @@ describe('settings dialog', () => {
           update,
           get: vi.fn().mockResolvedValue({ ok: true, value: defaultSettings })
         },
+        video: { getCapabilities },
         system: { openExternal }
       } as unknown as LiResearchApi
     })
@@ -211,5 +223,32 @@ describe('settings dialog', () => {
 
     expect(onOpenChange).toHaveBeenCalledWith(false)
     expect(onShowTutorial).toHaveBeenCalledOnce()
+  })
+
+  it('persists Video auto-next and hardware decoding preferences and displays live decoder status', async () => {
+    render(<SettingsDialog open onOpenChange={vi.fn()} />)
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Video' }))
+    expect(screen.getByRole('heading', { name: 'Video' })).toBeVisible()
+    expect(await screen.findByText('Hardware (enabled)')).toBeVisible()
+
+    const autoNextSwitch = screen.getByRole('switch', { name: 'Continue to next file' })
+    expect(autoNextSwitch).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(autoNextSwitch)
+    await waitFor(() => {
+      expect(update).toHaveBeenLastCalledWith({ ...defaultSettings, videoAutoPlayNext: false })
+    })
+
+    const hwSwitch = screen.getByRole('switch', { name: 'Hardware video decoding' })
+    expect(hwSwitch).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(hwSwitch)
+    await waitFor(() => {
+      expect(update).toHaveBeenLastCalledWith({
+        ...defaultSettings,
+        videoAutoPlayNext: false,
+        videoHardwareAcceleration: false
+      })
+    })
+    expect(await screen.findByText(/Restart LiResearch for this hardware decoding change/i)).toBeVisible()
   })
 })

@@ -20,6 +20,7 @@ import {
   Film,
   FolderOpen,
   Link2,
+  ListVideo,
   Maximize,
   Minimize,
   PanelRightClose,
@@ -32,6 +33,8 @@ import {
   RotateCw,
   Scissors,
   Search,
+  SkipBack,
+  SkipForward,
   Subtitles,
   Volume2,
   VolumeX,
@@ -46,7 +49,9 @@ import {
   VIDEO_BOOKMARK_COLORS,
   type VideoBookmark,
   type VideoBookmarkColor,
+  type VideoMediaCapabilities,
   type VideoNotesState,
+  type VideoPlaylistState,
   type VideoSubtitleTrack
 } from '@shared/contracts'
 import {
@@ -58,11 +63,13 @@ import {
   formatVideoTimestamp,
   parseVideoTimestampInput,
   parseWebVttCues,
+  shiftWebVttTimestamps,
   type SubtitleCue
 } from '@shared/video-notes'
 import type { DocumentAdapterProps } from './registry'
 import { registerDocumentRuntime } from './runtime'
 import { VideoBookmarkCard } from './video/VideoBookmarkCard'
+import { VideoPlaylistPane } from './video/VideoPlaylistPane'
 import { VideoStagePopovers } from './video/VideoStagePopovers'
 import { VideoTimeline } from './video/VideoTimeline'
 import { VideoTranscriptPane } from './video/VideoTranscriptPane'
@@ -70,7 +77,8 @@ import {
   COLOR_STYLES,
   FRAME_STEP_SECONDS,
   PLAYBACK_RATES,
-  compactNoteLocationLabel
+  compactNoteLocationLabel,
+  type SubtitleSize
 } from './video/video-constants'
 
 interface ComposerState {
@@ -83,7 +91,7 @@ interface ComposerState {
   preview: boolean
 }
 
-type DrawerTab = 'bookmarks' | 'transcript' | 'note'
+type DrawerTab = 'bookmarks' | 'transcript' | 'queue' | 'note'
 type VideoLayoutMode = 'horizontal' | 'vertical' | 'tabbed'
 
 const DRAWER_RATIO_STORAGE_KEY = 'liresearch-video-drawer-ratio'
@@ -109,8 +117,12 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
   const dark = useEffectiveDarkMode()
   const selectedProjectId = useAppStore((state) => state.selectedProjectId)
   const notesSyncVersion = useAppStore((state) => state.notesSyncVersion)
+  const videoAutoPlayNext = useAppStore((state) => state.settings.videoAutoPlayNext)
+  const updateSettings = useAppStore((state) => state.updateSettings)
   const openRelativeDocument = useAppStore((state) => state.openRelativeDocument)
   const openVideoNotes = useAppStore((state) => state.openVideoNotes)
+  const openSiblingVideo = useAppStore((state) => state.openSiblingVideo)
+  const consumePendingVideoAutoPlay = useAppStore((state) => state.consumePendingVideoAutoPlay)
 
   const workspaceRef = useRef<HTMLDivElement>(null)
   const splitContainerRef = useRef<HTMLDivElement>(null)
@@ -182,6 +194,14 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
   const [videoError, setVideoError] = useState<string | null>(null)
   const [subtitlesEnabled, setSubtitlesEnabled] = useState(true)
   const [selectedTrackId, setSelectedTrackId] = useState('')
+  const [externalTracks, setExternalTracks] = useState<VideoSubtitleTrack[]>([])
+  const [subtitleOffsetSeconds, setSubtitleOffsetSeconds] = useState(0)
+  const [subtitleSize, setSubtitleSize] = useState<SubtitleSize>('normal')
+  const [playlist, setPlaylist] = useState<VideoPlaylistState | null>(null)
+  const [upNextCountdown, setUpNextCountdown] = useState<{ siblingName: string; secondsLeft: number } | null>(null)
+  const [resumedBannerSeconds, setResumedBannerSeconds] = useState<number | null>(null)
+  const [capabilities, setCapabilities] = useState<VideoMediaCapabilities | null>(null)
+  const [playbackQuality, setPlaybackQuality] = useState<{ dropped: number; total: number } | null>(null)
   const [loopRange, setLoopRange] = useState<{ startSeconds: number; endSeconds: number; label: string } | null>(null)
   const [clipMark, setClipMark] = useState<{ inSeconds: number | null; outSeconds: number | null }>({
     inSeconds: null,
@@ -224,21 +244,18 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
   const preferredProjectId = document.projectId ?? selectedProjectId ?? undefined
 
   const subtitleTracks = useMemo<VideoSubtitleTrack[]>(() => {
-    if (notesState?.subtitleTracks && notesState.subtitleTracks.length > 0) {
-      return notesState.subtitleTracks
-    }
-    if (notesState?.subtitleVtt) {
-      return [
-        {
-          id: 'default-vtt',
-          label: notesState.subtitleLabel ?? 'Subtitles',
-          format: 'vtt',
-          vttContent: notesState.subtitleVtt
-        }
-      ]
-    }
-    return []
-  }, [notesState?.subtitleLabel, notesState?.subtitleTracks, notesState?.subtitleVtt])
+    const discovered: VideoSubtitleTrack[] = notesState?.subtitleTracks && notesState.subtitleTracks.length > 0
+      ? notesState.subtitleTracks
+      : notesState?.subtitleVtt
+        ? [{
+            id: 'default-vtt',
+            label: notesState.subtitleLabel ?? 'Subtitles',
+            format: 'vtt',
+            vttContent: notesState.subtitleVtt
+          }]
+        : []
+    return externalTracks.length > 0 ? [...discovered, ...externalTracks] : discovered
+  }, [externalTracks, notesState?.subtitleLabel, notesState?.subtitleTracks, notesState?.subtitleVtt])
 
   const activeTrack = useMemo(
     () => subtitleTracks.find((track) => track.id === selectedTrackId) ?? subtitleTracks[0] ?? null,
@@ -251,16 +268,23 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
     }
   }, [selectedTrackId, subtitleTracks])
 
+  const activeShiftedVtt = useMemo(() => {
+    if (!activeTrack?.vttContent) return null
+    return Math.abs(subtitleOffsetSeconds) >= 0.001
+      ? shiftWebVttTimestamps(activeTrack.vttContent, subtitleOffsetSeconds)
+      : activeTrack.vttContent
+  }, [activeTrack?.vttContent, subtitleOffsetSeconds])
+
   const activeCues = useMemo<SubtitleCue[]>(
-    () => (activeTrack ? parseWebVttCues(activeTrack.vttContent) : []),
-    [activeTrack]
+    () => (activeShiftedVtt ? parseWebVttCues(activeShiftedVtt) : []),
+    [activeShiftedVtt]
   )
 
   const subtitleBlobUrl = useMemo(() => {
-    if (!activeTrack?.vttContent) return null
-    const blob = new Blob([activeTrack.vttContent], { type: 'text/vtt;charset=utf-8' })
+    if (!activeShiftedVtt) return null
+    const blob = new Blob([activeShiftedVtt], { type: 'text/vtt;charset=utf-8' })
     return URL.createObjectURL(blob)
-  }, [activeTrack?.vttContent])
+  }, [activeShiftedVtt])
 
   useEffect(() => {
     return () => {
@@ -346,11 +370,17 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
     }
   }, [])
 
-  const persistPlayback = useCallback((force = false): void => {
+  const persistPlayback = useCallback((force = false, finished = false): void => {
     const video = videoRef.current
     if (!video || !Number.isFinite(video.currentTime)) return
     const now = Date.now()
-    const position = video.currentTime
+    const videoDuration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0
+    const nearEnd = finished || (
+      videoDuration >= 20 && video.currentTime / videoDuration >= 0.97
+    ) || (
+      videoDuration > 4 && videoDuration - video.currentTime <= 2.5
+    )
+    const position = nearEnd ? 0 : video.currentTime
     const rate = video.playbackRate || 1
     const prev = lastSavedPlaybackRef.current
     if (!force && now - prev.at < 2_000 && Math.abs(position - prev.position) < 2 && rate === prev.rate) {
@@ -363,6 +393,108 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
       playbackRate: rate
     })
   }, [document.id])
+
+  // Prevent macOS display sleep only while this video is actively playing.
+  useEffect(() => {
+    void window.liresearch.video?.setPlaying?.(playing)
+    return () => {
+      void window.liresearch.video?.setPlaying?.(false)
+    }
+  }, [playing])
+
+  // Fetch hardware decoding capabilities once and sample playback quality lazily.
+  useEffect(() => {
+    let active = true
+    void window.liresearch.video?.getCapabilities?.().then((result) => {
+      if (active && result?.ok) setCapabilities(result.value)
+    })
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    const sampleQuality = (): void => {
+      const video = videoRef.current
+      if (!video || typeof video.getVideoPlaybackQuality !== 'function') return
+      const q = video.getVideoPlaybackQuality()
+      setPlaybackQuality({ dropped: q.droppedVideoFrames, total: q.totalVideoFrames })
+    }
+    if (!playing) {
+      sampleQuality()
+      return
+    }
+    const timer = window.setInterval(sampleQuality, 3_000)
+    return () => window.clearInterval(timer)
+  }, [playing])
+
+  // Load naturally-sorted sibling playlist for this video's folder.
+  useEffect(() => {
+    let active = true
+    setUpNextCountdown(null)
+    setExternalTracks([])
+    setSubtitleOffsetSeconds(0)
+    void window.liresearch.video?.listPlaylist?.(document.id).then((result) => {
+      if (active && result?.ok) setPlaylist(result.value)
+    })
+    return () => { active = false }
+  }, [document.id])
+
+  const previousSibling = playlist && playlist.currentIndex > 0
+    ? playlist.items[playlist.currentIndex - 1] ?? null
+    : null
+  const nextSibling = playlist && playlist.currentIndex >= 0 && playlist.currentIndex < playlist.items.length - 1
+    ? playlist.items[playlist.currentIndex + 1] ?? null
+    : null
+
+  const navigateToSibling = useCallback((siblingName: string, autoPlay = true): void => {
+    setUpNextCountdown(null)
+    persistPlayback(true)
+    const rate = videoRef.current?.playbackRate || playbackRate
+    void openSiblingVideo(document.id, siblingName, { autoPlay, playbackRate: rate })
+  }, [document.id, openSiblingVideo, persistPlayback, playbackRate])
+
+  // Up Next 5-second countdown timer.
+  useEffect(() => {
+    if (!upNextCountdown) return
+    if (upNextCountdown.secondsLeft <= 0) {
+      navigateToSibling(upNextCountdown.siblingName, true)
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setUpNextCountdown((current) =>
+        current ? { ...current, secondsLeft: current.secondsLeft - 1 } : null
+      )
+    }, 1_000)
+    return () => window.clearTimeout(timer)
+  }, [navigateToSibling, upNextCountdown])
+
+  // Auto-hide the "Resumed at XX:XX" pill after 5.5 seconds.
+  useEffect(() => {
+    if (resumedBannerSeconds === null) return
+    const timer = window.setTimeout(() => setResumedBannerSeconds(null), 5_500)
+    return () => window.clearTimeout(timer)
+  }, [resumedBannerSeconds])
+
+  const handleLoadExternalSubtitle = useCallback(async (): Promise<void> => {
+    const result = await window.liresearch.video?.pickSubtitle?.()
+    if (!result) return
+    if (!result.ok) {
+      if (result.error.code !== 'CANCELLED') toast.error(result.error.message)
+      return
+    }
+    setExternalTracks((current) => [...current, result.value])
+    setSelectedTrackId(result.value.id)
+    setSubtitlesEnabled(true)
+    setSubtitleOffsetSeconds(0)
+    toast.success(`Loaded ${result.value.label}`)
+    showOsd('Subtitles loaded')
+  }, [showOsd])
+
+  const toggleAutoPlayNext = useCallback((nextValue?: boolean): void => {
+    const next = nextValue ?? !videoAutoPlayNext
+    void updateSettings({ videoAutoPlayNext: next })
+    showOsd(next ? 'Auto-next on' : 'Auto-next off')
+    if (!next) setUpNextCountdown(null)
+  }, [showOsd, updateSettings, videoAutoPlayNext])
 
   const bookmarks = useMemo(() => notesState?.bookmarks ?? [], [notesState])
 
@@ -446,29 +578,52 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
     }
   }, [document.id, preferredProjectId, notesSyncVersion])
 
-  // Restore saved playback position and speed on initial load.
+  // Restore saved playback position (unfinished files only) and honor pending auto-next playback.
   useEffect(() => {
     let active = true
+    const pendingAutoPlay = consumePendingVideoAutoPlay(document.id)
+    setResumedBannerSeconds(null)
+
+    const startAutoPlayWhenReady = (): void => {
+      const video = videoRef.current
+      if (!video) return
+      const attempt = (): void => {
+        void video.play().catch(() => undefined)
+      }
+      if (video.readyState >= 1) attempt()
+      else video.addEventListener('canplay', attempt, { once: true })
+    }
+
     void window.liresearch.video.getPlaybackState(document.id).then((result) => {
-      if (!active || !result.ok || !result.value) return
-      const saved = result.value
-      setPlaybackRate(saved.playbackRate)
-      if (videoRef.current) videoRef.current.playbackRate = saved.playbackRate
-      if (!pendingSeekRef.current && saved.positionSeconds > 1) {
+      if (!active) return
+      const saved = result.ok ? result.value : null
+      const effectiveRate = saved?.playbackRate ?? pendingAutoPlay?.playbackRate ?? 1
+      if (effectiveRate !== 1 || saved?.playbackRate !== undefined) {
+        setPlaybackRate(effectiveRate)
+        if (videoRef.current) videoRef.current.playbackRate = effectiveRate
+      }
+      if (saved && !pendingSeekRef.current && saved.positionSeconds > 1) {
         pendingSeekRef.current = { startSeconds: saved.positionSeconds }
         if (videoRef.current && videoRef.current.readyState >= 1) {
-          const clamped = Math.min(saved.positionSeconds, videoRef.current.duration || saved.positionSeconds)
-          videoRef.current.currentTime = clamped
-          syncActiveIndicators(clamped)
+          const maxDur = videoRef.current.duration || saved.positionSeconds
+          const clamped = Math.min(saved.positionSeconds, maxDur)
+          if (maxDur <= 0 || clamped / maxDur < 0.97) {
+            videoRef.current.currentTime = clamped
+            syncActiveIndicators(clamped)
+            setResumedBannerSeconds(clamped)
+          }
           pendingSeekRef.current = null
+        } else {
+          setResumedBannerSeconds(saved.positionSeconds)
         }
       }
+      if (pendingAutoPlay) startAutoPlayWhenReady()
     })
     return () => {
       active = false
       persistPlayback(true)
     }
-  }, [document.id, persistPlayback, syncActiveIndicators])
+  }, [consumePendingVideoAutoPlay, document.id, persistPlayback, syncActiveIndicators])
 
   // Track fullscreen state cleanly.
   useEffect(() => {
@@ -866,6 +1021,24 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
       if (event.metaKey || event.ctrlKey || event.altKey) return
       if (isEditableTarget(event.target)) return
 
+      // Shift+P / Shift+N: jump to previous / next video in the same folder
+      if (event.shiftKey && key === 'p' && previousSibling) {
+        event.preventDefault()
+        navigateToSibling(previousSibling.name, true)
+        return
+      }
+      if (event.shiftKey && key === 'n' && nextSibling) {
+        event.preventDefault()
+        navigateToSibling(nextSibling.name, true)
+        return
+      }
+      if (key === 'escape' && upNextCountdown) {
+        event.preventDefault()
+        setUpNextCountdown(null)
+        showOsd('Auto-next cancelled')
+        return
+      }
+
       // Shift+ArrowLeft / Shift+ArrowRight: jump prev/next bookmark
       if (event.shiftKey && key === 'arrowleft') {
         event.preventDefault()
@@ -1019,8 +1192,11 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
     duration,
     jumpToAdjacentBookmark,
     loopRange,
+    navigateToSibling,
+    nextSibling,
     openNewBookmarkComposer,
     playbackRate,
+    previousSibling,
     seekTo,
     showOsd,
     skipBy,
@@ -1028,7 +1204,8 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
     toggleFullscreen,
     toggleMute,
     togglePictureInPicture,
-    togglePlay
+    togglePlay,
+    upNextCountdown
   ])
 
   const filteredBookmarks = useMemo(() => {
@@ -1385,6 +1562,7 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
                 src={sessionUrl}
                 preload="metadata"
                 playsInline
+                data-subtitle-size={subtitleSize}
                 style={videoTransform ? { transform: videoTransform } : undefined}
                 className="h-full max-h-full w-full max-w-full cursor-pointer object-contain transition-transform duration-150 ease-fluid-out"
                 onClick={() => {
@@ -1440,14 +1618,20 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
                   syncActiveIndicators(video.currentTime)
                   persistPlayback(false)
                 }}
-                onPlay={() => setPlaying(true)}
+                onPlay={() => {
+                  setPlaying(true)
+                  setUpNextCountdown(null)
+                }}
                 onPause={() => {
                   setPlaying(false)
                   persistPlayback(true)
                 }}
                 onEnded={() => {
                   setPlaying(false)
-                  persistPlayback(true)
+                  persistPlayback(true, true)
+                  if (videoAutoPlayNext && nextSibling) {
+                    setUpNextCountdown({ siblingName: nextSibling.name, secondsLeft: 5 })
+                  }
                 }}
                 onVolumeChange={(event) => {
                   setVolume(event.currentTarget.volume)
@@ -1480,6 +1664,83 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
                 className="pointer-events-none absolute top-4 left-1/2 z-30 -translate-x-1/2 rounded-full border border-white/15 bg-black/75 px-3.5 py-1 font-mono text-[12px] font-semibold text-white shadow-lg backdrop-blur-md"
               >
                 {osd.text}
+              </div>
+            )}
+
+            {/* Non-blocking "Resumed at XX:XX" pill with 1-click Start over */}
+            {resumedBannerSeconds !== null && !upNextCountdown && (
+              <div className="absolute bottom-4 left-4 z-30 flex items-center gap-2 rounded-full border border-white/15 bg-black/80 px-3 py-1.5 text-[11px] font-medium text-white shadow-lg backdrop-blur-md">
+                <span className="tabular-nums">Resumed at {formatVideoTimestamp(resumedBannerSeconds)}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    seekTo(0)
+                    setResumedBannerSeconds(null)
+                    showOsd('Restarted 00:00')
+                  }}
+                  className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-semibold text-white transition-colors hover:bg-white/25"
+                >
+                  Start over
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setResumedBannerSeconds(null)}
+                  className="rounded-full p-0.5 text-white/70 hover:bg-white/15 hover:text-white"
+                  aria-label="Dismiss resume notice"
+                >
+                  <X size={11} />
+                </button>
+              </div>
+            )}
+
+            {/* Interruptible Up Next 5-second countdown overlay (works in normal & fullscreen) */}
+            {upNextCountdown && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="absolute right-4 bottom-4 z-40 w-[min(calc(100%-32px),340px)] overflow-hidden rounded-xl border border-white/20 bg-[#14141b]/95 p-3.5 text-white shadow-2xl backdrop-blur-xl"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="block text-[10px] font-semibold tracking-wider text-accent uppercase">
+                      Up next in {upNextCountdown.secondsLeft}s
+                    </span>
+                    <strong className="mt-0.5 block truncate text-[13px] font-semibold text-white" title={upNextCountdown.siblingName}>
+                      {upNextCountdown.siblingName}
+                    </strong>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setUpNextCountdown(null)}
+                    className="shrink-0 rounded p-1 text-white/65 hover:bg-white/10 hover:text-white"
+                    aria-label="Cancel auto-play next"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+                <div className="mt-2.5 h-1 w-full overflow-hidden rounded-full bg-white/15">
+                  <div
+                    className="h-full origin-left rounded-full bg-accent transition-transform duration-1000 ease-linear"
+                    style={{ transform: `scaleX(${Math.max(0, upNextCountdown.secondsLeft) / 5})` }}
+                  />
+                </div>
+                <div className="mt-3 flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setUpNextCountdown(null)}
+                    className="h-7 rounded-md border border-white/15 bg-white/10 px-2.5 text-[11px] font-medium text-white/85 transition-colors hover:bg-white/15 hover:text-white"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateToSibling(upNextCountdown.siblingName, true)}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-md bg-accent px-3 text-[11px] font-semibold text-accent-contrast transition-[transform,opacity] duration-[140ms] active:scale-[.97] hover:opacity-90"
+                  >
+                    <Play size={12} />
+                    Play now
+                  </button>
+                </div>
               </div>
             )}
 
@@ -1618,6 +1879,18 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
             {/* Single-row container-responsive transport controls */}
             <div className="flex min-w-0 items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-1">
+                {playlist && playlist.items.length > 1 && (
+                  <button
+                    type="button"
+                    disabled={!previousSibling}
+                    onClick={() => previousSibling && navigateToSibling(previousSibling.name, true)}
+                    className={cn(transportIconBtn, 'disabled:pointer-events-none disabled:opacity-35')}
+                    aria-label="Previous video"
+                    title={previousSibling ? `Previous: ${previousSibling.name} (Shift+P)` : 'First video in folder'}
+                  >
+                    <SkipBack size={14} />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => togglePlay(false)}
@@ -1627,6 +1900,18 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
                 >
                   {playing ? <Pause size={15} /> : <Play size={15} className="translate-x-[0.5px]" />}
                 </button>
+                {playlist && playlist.items.length > 1 && (
+                  <button
+                    type="button"
+                    disabled={!nextSibling}
+                    onClick={() => nextSibling && navigateToSibling(nextSibling.name, true)}
+                    className={cn(transportIconBtn, 'disabled:pointer-events-none disabled:opacity-35')}
+                    aria-label="Next video"
+                    title={nextSibling ? `Next: ${nextSibling.name} (Shift+N)` : 'Last video in folder'}
+                  >
+                    <SkipForward size={14} />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => skipBy(-5, true)}
@@ -1710,37 +1995,54 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
                   />
                 </div>
 
+                {/* Auto-play next video in folder toggle */}
+                <button
+                  type="button"
+                  onClick={() => toggleAutoPlayNext()}
+                  aria-pressed={videoAutoPlayNext}
+                  className={cn(
+                    transportIconBtn,
+                    videoAutoPlayNext && (fullscreen ? 'bg-white/20 text-white' : 'bg-accent-soft text-accent')
+                  )}
+                  aria-label={videoAutoPlayNext ? 'Disable continue to next file' : 'Enable continue to next file'}
+                  title={videoAutoPlayNext ? 'Continue to next file: ON (click to turn off)' : 'Continue to next file: OFF (click to turn on)'}
+                >
+                  <ListVideo size={14} />
+                </button>
+
                 {/* Copy timestamp deep link */}
                 <button
                   type="button"
                   onClick={() => copyTimestampLink(videoRef.current?.currentTime ?? 0)}
-                  className={cn(transportIconBtn, 'hidden @[430px]:inline-flex')}
+                  className={cn(transportIconBtn, 'hidden @[470px]:inline-flex')}
                   aria-label="Copy timestamp link"
                   title="Copy Markdown #t= link (⌘⇧C)"
                 >
                   <Link2 size={14} />
                 </button>
 
-                {subtitleTracks.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSubtitlesEnabled((value) => {
-                        const next = !value
-                        showOsd(next ? 'Subtitles on' : 'Subtitles off')
-                        return next
-                      })
-                    }}
-                    className={cn(
-                      transportIconBtn,
-                      subtitlesEnabled && (fullscreen ? 'bg-white/20 text-white' : 'bg-accent-soft text-accent')
-                    )}
-                    aria-label={subtitlesEnabled ? 'Hide subtitles' : 'Show subtitles'}
-                    title={`Subtitles: ${activeTrack?.label ?? 'WebVTT'} (C)`}
-                  >
-                    <Subtitles size={14} />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (subtitleTracks.length === 0) {
+                      void handleLoadExternalSubtitle()
+                      return
+                    }
+                    setSubtitlesEnabled((value) => {
+                      const next = !value
+                      showOsd(next ? 'Subtitles on' : 'Subtitles off')
+                      return next
+                    })
+                  }}
+                  className={cn(
+                    transportIconBtn,
+                    subtitleTracks.length > 0 && subtitlesEnabled && (fullscreen ? 'bg-white/20 text-white' : 'bg-accent-soft text-accent')
+                  )}
+                  aria-label={subtitleTracks.length === 0 ? 'Load subtitles' : subtitlesEnabled ? 'Hide subtitles' : 'Show subtitles'}
+                  title={subtitleTracks.length === 0 ? 'Load external .srt / .vtt subtitles' : `Subtitles: ${activeTrack?.label ?? 'WebVTT'} (C)`}
+                >
+                  <Subtitles size={14} />
+                </button>
 
                 <VideoStagePopovers
                   fullscreen={fullscreen}
@@ -1751,6 +2053,8 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
                   videoDimensions={videoDimensions}
                   subtitleCount={subtitleTracks.length}
                   bookmarkCount={bookmarks.length}
+                  capabilities={capabilities}
+                  playbackQuality={playbackQuality}
                   onAudioGainChange={(gain) => {
                     setAudioGain(gain)
                     showOsd(`Audio ${Math.round(gain * 100)}%`)
@@ -1777,6 +2081,7 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
                     setPan({ x: 0, y: 0 })
                     showOsd('View reset')
                   }}
+                  onLoadExternalSubtitle={() => void handleLoadExternalSubtitle()}
                   onExportChapters={handleExportChapters}
                 />
 
@@ -1858,21 +2163,38 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
                     <span className="font-mono text-[10px] tabular-nums">{bookmarks.length}</span>
                   </button>
 
-                  {subtitleTracks.length > 0 && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={drawerTab === 'transcript'}
+                    onClick={() => setDrawerTab('transcript')}
+                    className={cn(
+                      'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-colors',
+                      drawerTab === 'transcript'
+                        ? 'bg-accent-soft text-accent'
+                        : 'text-foreground-muted hover:bg-surface-hover hover:text-foreground'
+                    )}
+                  >
+                    <Subtitles size={12} />
+                    <span>Transcript</span>
+                  </button>
+
+                  {playlist && playlist.items.length > 1 && (
                     <button
                       type="button"
                       role="tab"
-                      aria-selected={drawerTab === 'transcript'}
-                      onClick={() => setDrawerTab('transcript')}
+                      aria-selected={drawerTab === 'queue'}
+                      onClick={() => setDrawerTab('queue')}
                       className={cn(
                         'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-colors',
-                        drawerTab === 'transcript'
+                        drawerTab === 'queue'
                           ? 'bg-accent-soft text-accent'
                           : 'text-foreground-muted hover:bg-surface-hover hover:text-foreground'
                       )}
                     >
-                      <Subtitles size={12} />
-                      <span>Transcript</span>
+                      <ListVideo size={12} />
+                      <span>Queue</span>
+                      <span className="font-mono text-[10px] tabular-nums">{playlist.items.length}</span>
                     </button>
                   )}
 
@@ -1992,9 +2314,21 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
                 tracks={subtitleTracks}
                 selectedTrackId={activeTrack?.id ?? ''}
                 activeCueIndex={activeCueIndex}
+                subtitleOffsetSeconds={subtitleOffsetSeconds}
+                subtitleSize={subtitleSize}
                 onSelectTrack={setSelectedTrackId}
+                onLoadExternalSubtitle={() => void handleLoadExternalSubtitle()}
+                onSubtitleOffsetChange={setSubtitleOffsetSeconds}
+                onSubtitleSizeChange={setSubtitleSize}
                 onSeek={(seconds) => seekTo(seconds)}
                 onQuoteCue={handleQuoteCue}
+              />
+            ) : drawerTab === 'queue' ? (
+              <VideoPlaylistPane
+                playlist={playlist}
+                autoPlayNext={videoAutoPlayNext}
+                onToggleAutoPlayNext={(next) => toggleAutoPlayNext(next)}
+                onSelectVideo={(siblingName) => navigateToSibling(siblingName, true)}
               />
             ) : drawerTab === 'note' && notesState?.noteMarkdown ? (
               <div className="min-h-0 min-w-0 overflow-y-auto overflow-x-hidden p-3">

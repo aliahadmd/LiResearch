@@ -190,7 +190,9 @@ export const settingsSchema = z.object({
   readingFontSize: z.number().int().min(READING_FONT_SIZE_MIN).max(READING_FONT_SIZE_MAX),
   readingLineHeight: z.enum(READING_LINE_HEIGHTS),
   readingColumnWidth: z.enum(READING_COLUMN_WIDTHS),
-  readingSurface: z.enum(READING_SURFACES)
+  readingSurface: z.enum(READING_SURFACES),
+  videoAutoPlayNext: z.boolean().default(true),
+  videoHardwareAcceleration: z.boolean().default(true)
 })
 
 export const exportRequestSchema = z.object({
@@ -262,3 +264,18 @@ export const saveVideoPlaybackStateSchema = z.object({
   positionSeconds: z.number().finite().nonnegative().max(86_400 * 14),
   playbackRate: z.number().finite().min(0.25).max(4)
 })
+
+export const openSiblingVideoSchema = z.object({
+  fileId: idSchema,
+  siblingName: z
+    .string()
+    .trim()
+    .min(1)
+    .max(255)
+    .refine(
+      (value) => value !== '.' && value !== '..' && !/[\\/\0]/.test(value),
+      'Sibling filename must not contain path separators.'
+    )
+})
+
+export const videoSetPlayingSchema = z.boolean()

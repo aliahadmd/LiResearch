@@ -18,7 +18,12 @@ import type { AppDatabase } from '@main/services/database'
 import type { ExportService } from '@main/services/export'
 import type { GlobalSearchService } from '@main/services/global-search'
 import type { WorkspaceService } from '@main/services/workspace'
-import { IPC, type DocumentSnapshot, type OpenFileRequest } from '@shared/contracts'
+import {
+  IPC,
+  type DocumentSnapshot,
+  type OpenFileRequest,
+  type VideoMediaCapabilities
+} from '@shared/contracts'
 import { defaultNameForKind, DOCUMENT_EXTENSIONS, MAX_DROPPED_DOCUMENTS } from '@shared/documents'
 import {
   captureVideoFrameSchema,
@@ -33,6 +38,7 @@ import {
   externalUrlSchema,
   globalSearchRequestSchema,
   idSchema,
+  openSiblingVideoSchema,
   projectImportSelectionSchema,
   relativePathSchema,
   renameEntrySchema,
@@ -42,7 +48,8 @@ import {
   saveVideoPlaybackStateSchema,
   settingsSchema,
   updateProjectSchema,
-  videoNotesQuerySchema
+  videoNotesQuerySchema,
+  videoSetPlayingSchema
 } from '@shared/schemas'
 
 interface IpcDependencies {
@@ -54,6 +61,8 @@ interface IpcDependencies {
   getPendingOpenRequests: () => OpenFileRequest[]
   acceptSystemOpenFile: (token: string) => Promise<DocumentSnapshot>
   completeClose: (requestId: string, outcome: 'ready' | 'blocked' | 'cancelled') => void
+  setVideoPlaying: (playing: boolean) => void
+  getVideoCapabilities: () => VideoMediaCapabilities
 }
 
 const execFileAsync = promisify(execFile)
@@ -84,7 +93,9 @@ export function registerIpc({
   getWindow,
   getPendingOpenRequests,
   acceptSystemOpenFile,
-  completeClose
+  completeClose,
+  setVideoPlaying,
+  getVideoCapabilities
 }: IpcDependencies): void {
   const handle = <T>(channel: string, operation: (event: IpcMainInvokeEvent, input: unknown) => Promise<T>): void => {
     ipcMain.handle(channel, (event, input) => asResult(async () => {
@@ -363,6 +374,28 @@ export function registerIpc({
   handle(IPC.videoSavePlaybackState, async (_event, input) => {
     workspace.saveVideoPlaybackState(parse(saveVideoPlaybackStateSchema, input))
   })
+  handle(IPC.videoListPlaylist, async (_event, input) => (
+    workspace.listVideoPlaylist(parse(idSchema, input))
+  ))
+  handle(IPC.videoOpenSibling, async (_event, input) => {
+    const request = parse(openSiblingVideoSchema, input)
+    return workspace.openSiblingVideo(request.fileId, request.siblingName)
+  })
+  handle(IPC.videoPickSubtitle, async () => {
+    const result = await showOpenDialog(getWindow(), {
+      title: 'Load subtitle file',
+      properties: ['openFile'],
+      filters: [{ name: 'Subtitle files', extensions: ['vtt', 'srt'] }]
+    })
+    if (result.canceled || !result.filePaths[0]) {
+      throw new DesktopError('CANCELLED', 'Subtitle selection was cancelled.')
+    }
+    return workspace.readExternalSubtitleFile(result.filePaths[0])
+  })
+  handle(IPC.videoSetPlaying, async (_event, input) => {
+    setVideoPlaying(parse(videoSetPlayingSchema, input))
+  })
+  handle(IPC.videoGetCapabilities, async () => getVideoCapabilities())
 
   ipcMain.on(IPC.saveBinaryDocument, (event, input) => {
     const port = event.ports[0]

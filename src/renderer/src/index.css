@@ -3970,3 +3970,16 @@ body.is-resizing-sidebar * {
 .pptx-viewer-container[data-mode='preview'] .pptxv-ribbon {
   display: none !important;
 }
+
+/* Video subtitle typography scales cleanly via data-subtitle-size. */
+video[data-subtitle-size='small']::cue {
+  font-size: 0.85em;
+}
+
+video[data-subtitle-size='normal']::cue {
+  font-size: 1em;
+}
+
+video[data-subtitle-size='large']::cue {
+  font-size: 1.3em;
+}

@@ -16,6 +16,7 @@ import {
   parseVideoNotesMarkdown,
   parseVideoTimestampInput,
   parseWebVttCues,
+  shiftWebVttTimestamps,
   upsertVideoBookmarkInMarkdown
 } from '@shared/video-notes'
 
@@ -203,5 +204,27 @@ describe('structured Markdown video notes round-trip', () => {
     const csv = formatBookmarksAsCsv(bookmarks)
     expect(csv).toContain('Start,End,StartSeconds,EndSeconds,Category,Title,Note')
     expect(csv).toContain('"Wrap up, ""final"""')
+  })
+
+  it('shifts WebVTT cue timestamps forward and backward while clamping negative times to zero', () => {
+    const vtt = [
+      'WEBVTT',
+      '',
+      '00:00:01.000 --> 00:00:03.500 align:start',
+      'First cue',
+      '',
+      '01:02.250 --> 01:05.000',
+      'Second cue'
+    ].join('\n')
+
+    expect(shiftWebVttTimestamps(vtt, 0)).toBe(vtt)
+
+    const delayed = shiftWebVttTimestamps(vtt, 1.5)
+    expect(delayed).toContain('00:00:02.500 --> 00:00:05.000 align:start')
+    expect(delayed).toContain('00:01:03.750 --> 00:01:06.500')
+
+    const advanced = shiftWebVttTimestamps(vtt, -2)
+    expect(advanced).toContain('00:00:00.000 --> 00:00:01.500 align:start')
+    expect(advanced).toContain('00:01:00.250 --> 00:01:03.000')
   })
 })

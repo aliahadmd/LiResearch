@@ -1,14 +1,20 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { Quote, Search, Subtitles } from 'lucide-react'
+import { FolderOpen, Minus, Plus, Quote, Search, Subtitles } from 'lucide-react'
 import { cn } from '@renderer/lib/cn'
 import type { VideoSubtitleTrack } from '@shared/contracts'
-import { formatVideoTimestamp, parseWebVttCues, type SubtitleCue } from '@shared/video-notes'
+import { formatVideoTimestamp, parseWebVttCues, shiftWebVttTimestamps, type SubtitleCue } from '@shared/video-notes'
+import type { SubtitleSize } from './video-constants'
 
 interface VideoTranscriptPaneProps {
   tracks: readonly VideoSubtitleTrack[]
   selectedTrackId: string
   activeCueIndex: number
+  subtitleOffsetSeconds: number
+  subtitleSize: SubtitleSize
   onSelectTrack(trackId: string): void
+  onLoadExternalSubtitle(): void
+  onSubtitleOffsetChange(offsetSeconds: number): void
+  onSubtitleSizeChange(size: SubtitleSize): void
   onSeek(seconds: number): void
   onQuoteCue(cue: SubtitleCue): void
 }
@@ -17,7 +23,12 @@ export const VideoTranscriptPane = memo(function VideoTranscriptPane({
   tracks,
   selectedTrackId,
   activeCueIndex,
+  subtitleOffsetSeconds,
+  subtitleSize,
   onSelectTrack,
+  onLoadExternalSubtitle,
+  onSubtitleOffsetChange,
+  onSubtitleSizeChange,
   onSeek,
   onQuoteCue
 }: VideoTranscriptPaneProps): React.JSX.Element {
@@ -30,10 +41,13 @@ export const VideoTranscriptPane = memo(function VideoTranscriptPane({
     [selectedTrackId, tracks]
   )
 
-  const cues = useMemo(
-    () => (activeTrack ? parseWebVttCues(activeTrack.vttContent) : []),
-    [activeTrack]
-  )
+  const cues = useMemo(() => {
+    if (!activeTrack) return []
+    const effectiveVtt = Math.abs(subtitleOffsetSeconds) >= 0.001
+      ? shiftWebVttTimestamps(activeTrack.vttContent, subtitleOffsetSeconds)
+      : activeTrack.vttContent
+    return parseWebVttCues(effectiveVtt)
+  }, [activeTrack, subtitleOffsetSeconds])
 
   const filteredCues = useMemo(() => {
     const needle = query.trim().toLowerCase()
@@ -57,12 +71,19 @@ export const VideoTranscriptPane = memo(function VideoTranscriptPane({
     return (
       <div className="p-4 text-center">
         <Subtitles size={20} className="mx-auto text-foreground-muted" />
-        <p className="mt-2.5 mb-1 text-[12px] font-medium text-foreground">No transcript found</p>
+        <p className="mt-2.5 mb-1 text-[12px] font-medium text-foreground">No transcript loaded</p>
         <p className="m-0 text-[11px] leading-relaxed text-foreground-muted">
           Place a matching <code className="font-mono">.vtt</code> or <code className="font-mono">.srt</code> file
-          next to this video (e.g. <code className="font-mono">video.en.srt</code>) to browse, search, and quote lines
-          directly into Markdown bookmarks.
+          next to this video, or load one from disk to browse, search, sync, and quote lines into Markdown bookmarks.
         </p>
+        <button
+          type="button"
+          onClick={onLoadExternalSubtitle}
+          className="mt-3 inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-surface-elevated px-3 text-[11px] font-medium text-foreground transition-[transform,background-color] duration-[140ms] active:scale-[.97] hover:bg-surface-hover"
+        >
+          <FolderOpen size={12} />
+          Load .srt / .vtt…
+        </button>
       </div>
     )
   }
@@ -89,15 +110,78 @@ export const VideoTranscriptPane = memo(function VideoTranscriptPane({
               {activeTrack?.label} ({cues.length} lines)
             </span>
           )}
-          <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[11px] text-foreground-muted">
-            <input
-              type="checkbox"
-              checked={autoFollow}
-              onChange={(event) => setAutoFollow(event.target.checked)}
-              className="accent-accent"
-            />
-            Follow
-          </label>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onLoadExternalSubtitle}
+              className="inline-flex h-6 items-center gap-1 rounded border border-border bg-surface-elevated px-1.5 text-[10px] font-medium text-foreground-soft transition-colors hover:bg-surface-hover hover:text-foreground"
+              title="Load external .srt or .vtt subtitle file"
+            >
+              <FolderOpen size={11} />
+              Load
+            </button>
+            <label className="flex shrink-0 cursor-pointer items-center gap-1 text-[11px] text-foreground-muted">
+              <input
+                type="checkbox"
+                checked={autoFollow}
+                onChange={(event) => setAutoFollow(event.target.checked)}
+                className="accent-accent"
+              />
+              Follow
+            </label>
+          </div>
+        </div>
+
+        {/* Subtitle size + timing offset row */}
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[10px] text-foreground-muted">
+          <div className="inline-flex items-center gap-1">
+            <span>Size</span>
+            <div className="inline-flex rounded border border-border bg-surface-elevated p-0.5">
+              {(['small', 'normal', 'large'] as const).map((size) => (
+                <button
+                  key={size}
+                  type="button"
+                  onClick={() => onSubtitleSizeChange(size)}
+                  className={cn(
+                    'rounded px-1.5 py-0.5 text-[10px] font-medium capitalize transition-colors',
+                    subtitleSize === size ? 'bg-accent-soft text-accent' : 'text-foreground-muted hover:text-foreground'
+                  )}
+                >
+                  {size[0]!.toUpperCase()}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="inline-flex items-center gap-1">
+            <span>Sync</span>
+            <button
+              type="button"
+              onClick={() => onSubtitleOffsetChange(Math.max(-10, Math.round((subtitleOffsetSeconds - 0.25) * 100) / 100))}
+              className="grid h-5 w-5 place-items-center rounded border border-border bg-surface-elevated text-foreground-soft hover:bg-surface-hover hover:text-foreground"
+              aria-label="Delay subtitles -0.25s"
+              title="Shift subtitles earlier (-0.25s)"
+            >
+              <Minus size={10} />
+            </button>
+            <button
+              type="button"
+              onClick={() => onSubtitleOffsetChange(0)}
+              className="min-w-[40px] rounded px-1 py-0.5 text-center font-mono text-[10px] tabular-nums text-foreground-soft hover:bg-surface-hover"
+              title="Click to reset subtitle timing offset"
+            >
+              {subtitleOffsetSeconds >= 0 ? `+${subtitleOffsetSeconds.toFixed(2)}s` : `${subtitleOffsetSeconds.toFixed(2)}s`}
+            </button>
+            <button
+              type="button"
+              onClick={() => onSubtitleOffsetChange(Math.min(10, Math.round((subtitleOffsetSeconds + 0.25) * 100) / 100))}
+              className="grid h-5 w-5 place-items-center rounded border border-border bg-surface-elevated text-foreground-soft hover:bg-surface-hover hover:text-foreground"
+              aria-label="Advance subtitles +0.25s"
+              title="Shift subtitles later (+0.25s)"
+            >
+              <Plus size={10} />
+            </button>
+          </div>
         </div>
 
         <div className="relative mt-2">

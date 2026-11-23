@@ -4,6 +4,7 @@ export const PLAYBACK_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3] a
 export const FRAME_STEP_SECONDS = 1 / 30
 export const ZOOM_LEVELS = [1, 1.5, 2, 3] as const
 export const AUDIO_GAIN_PRESETS = [1, 1.5, 2, 3] as const
+export type SubtitleSize = 'small' | 'normal' | 'large'
 
 export const COLOR_STYLES: Record<VideoBookmarkColor, {
   label: string
@@ -60,6 +61,7 @@ export const VIDEO_SHORTCUTS: ReadonlyArray<{ keys: string; label: string }> = [
   { keys: 'B / ⌘B', label: 'New bookmark at time' },
   { keys: 'I / O', label: 'Mark clip In / Out' },
   { keys: 'Shift + ← / →', label: 'Previous / next bookmark' },
+  { keys: 'Shift + P / N', label: 'Previous / next video in folder' },
   { keys: 'A', label: 'Toggle clip loop' },
   { keys: '⌘⇧C', label: 'Copy Markdown #t= link' },
   { keys: 'C', label: 'Toggle subtitles' },

@@ -125,7 +125,7 @@ Edit HTML source with a live preview next to it. The preview runs with scripts, 
 
 ### Video
 
-Play local research recordings (`.mp4`, `.m4v`, `.webm`, `.mov`, `.mkv`) with byte-range streaming, a 60fps timeline with hover frame previews, fullscreen overlay HUD, audio gain boost (up to 300%) with mono downmix, and stage zoom/rotate. Press `B` (or `I`/`O` for clip ranges) to save timestamped Markdown bookmarks—automatically written to a portable Markdown file in your project root's `LiResearch Notes/` folder with clickable `#t=` deep links, PNG frame snapshots, and searchable `.srt`/`.vtt` transcripts with one-click quote-to-bookmark.
+Play local research recordings (`.mp4`, `.m4v`, `.webm`, `.mov`, `.mkv`) with hardware video decoding (toggleable in **Settings → Video**), byte-range streaming, a 60fps timeline with hover frame previews, fullscreen overlay HUD, audio gain boost (up to 300%) with mono downmix, stage zoom/rotate, and automatic display-sleep prevention while playing. Unfinished videos automatically resume where you left off (finished videos reset to `00:00`), and **Continue to next file** smoothly advances through natural-sorted folder queues with a 5-second Up Next countdown and on/off toggle. Press `B` (or `I`/`O` for clip ranges) to save timestamped Markdown bookmarks—automatically written to a portable Markdown file in your project root's `LiResearch Notes/` folder with clickable `#t=` deep links, PNG frame snapshots, and searchable sidecar or external `.srt`/`.vtt` subtitles (with sizing, timing sync offset, and one-click quote-to-bookmark).
 
 ## Finding things
 

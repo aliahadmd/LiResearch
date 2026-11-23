@@ -34,10 +34,30 @@ const DEFAULT_SETTINGS: AppSettings = {
   sidebarWidth: 320,
   sidebarCollapsed: false,
   completedOnboardingVersion: 0,
+  videoAutoPlayNext: true,
+  videoHardwareAcceleration: true,
   ...DEFAULT_READING_SETTINGS
 }
 
 const DATABASE_FILENAME = 'liresearch.sqlite'
+
+export function readHardwareAccelerationPreference(userDataPath: string): boolean {
+  const dbPath = join(userDataPath, DATABASE_FILENAME)
+  if (!existsSync(dbPath)) return true
+  let db: DatabaseSync | null = null
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true })
+    const row = db
+      .prepare("SELECT value FROM app_settings WHERE key = 'video_hardware_acceleration'")
+      .get() as { value?: string } | undefined
+    return row?.value !== 'false'
+  } catch {
+    return true
+  } finally {
+    db?.close()
+  }
+}
+
 // Database filenames used under the app's previous product names, newest first.
 const PREVIOUS_DATABASE_FILENAMES = ['aladdeen.sqlite', ['fl', 'uid', 'md.sqlite'].join('')]
 // Versions 7, 11, and 12 were briefly used by removed features (Research Notes
@@ -678,6 +698,12 @@ export class AppDatabase {
       if (row.key === 'reading_surface' && READING_SURFACES.includes(row.value as AppSettings['readingSurface'])) {
         settings.readingSurface = row.value as AppSettings['readingSurface']
       }
+      if (row.key === 'video_auto_play_next' && ['true', 'false'].includes(row.value)) {
+        settings.videoAutoPlayNext = row.value === 'true'
+      }
+      if (row.key === 'video_hardware_acceleration' && ['true', 'false'].includes(row.value)) {
+        settings.videoHardwareAcceleration = row.value === 'true'
+      }
     }
     return settings
   }
@@ -696,6 +722,8 @@ export class AppDatabase {
       this.setSetting('reading_line_height', settings.readingLineHeight)
       this.setSetting('reading_column_width', settings.readingColumnWidth)
       this.setSetting('reading_surface', settings.readingSurface)
+      this.setSetting('video_auto_play_next', String(settings.videoAutoPlayNext))
+      this.setSetting('video_hardware_acceleration', String(settings.videoHardwareAcceleration))
       this.db.exec('COMMIT')
       return settings
     } catch (error) {

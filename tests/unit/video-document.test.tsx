@@ -4,11 +4,14 @@ import { VideoDocument } from '@renderer/document-adapters/VideoDocument'
 import { getDocumentRuntime } from '@renderer/document-adapters/runtime'
 import { useAppStore } from '@renderer/store/app-store'
 import type {
+  AppSettings,
   BinaryOpenDocument,
   LiResearchApi,
-  VideoNotesState
+  VideoNotesState,
+  VideoPlaylistState
 } from '@shared/contracts'
 import { DOCUMENT_CAPABILITIES } from '@shared/documents'
+import { DEFAULT_READING_SETTINGS } from '@shared/reading'
 
 const FILE_ID = '11111111-1111-4111-8111-111111111111'
 const PROJECT_ID = '22222222-2222-4222-8222-222222222222'
@@ -46,10 +49,41 @@ describe('VideoDocument player and Markdown bookmark drawer', () => {
   const captureFrame = vi.fn()
   const getPlaybackState = vi.fn()
   const savePlaybackState = vi.fn()
+  const listPlaylist = vi.fn()
+  const pickSubtitle = vi.fn()
+  const setPlaying = vi.fn()
+  const getCapabilities = vi.fn()
   const openVideoNotes = vi.fn()
+  const openSiblingVideo = vi.fn()
+  const updateSettings = vi.fn()
   const openExternal = vi.fn()
   const revealTracked = vi.fn()
   const originalOpenVideoNotes = useAppStore.getState().openVideoNotes
+  const originalOpenSiblingVideo = useAppStore.getState().openSiblingVideo
+  const originalUpdateSettings = useAppStore.getState().updateSettings
+  const originalSettings = useAppStore.getState().settings
+
+  const baseSettings: AppSettings = {
+    theme: 'system',
+    accent: 'indigo',
+    themePreset: 'liresearch',
+    sidebarWidth: 320,
+    sidebarCollapsed: false,
+    completedOnboardingVersion: 1,
+    videoAutoPlayNext: true,
+    videoHardwareAcceleration: true,
+    ...DEFAULT_READING_SETTINGS
+  }
+
+  const defaultPlaylist: VideoPlaylistState = {
+    folderLabel: 'interviews',
+    currentIndex: 0,
+    items: [
+      { name: 'session-01.mp4', current: true },
+      { name: 'session-02.mp4', current: false, resumePositionSeconds: 45 },
+      { name: 'session-10.mp4', current: false }
+    ]
+  }
 
   const emptyState: VideoNotesState = {
     videoFileId: FILE_ID,
@@ -95,7 +129,24 @@ describe('VideoDocument player and Markdown bookmark drawer', () => {
     deleteBookmark.mockResolvedValue({ ok: true, value: { ...populatedState, bookmarks: [] } })
     getPlaybackState.mockResolvedValue({ ok: true, value: null })
     savePlaybackState.mockResolvedValue({ ok: true, value: undefined })
+    listPlaylist.mockResolvedValue({ ok: true, value: defaultPlaylist })
+    pickSubtitle.mockResolvedValue({ ok: true, value: null })
+    setPlaying.mockResolvedValue({ ok: true, value: undefined })
+    getCapabilities.mockResolvedValue({
+      ok: true,
+      value: {
+        hardwareAccelerationRequested: true,
+        hardwareDecodeStatus: 'enabled',
+        hardwareDecodeActive: true
+      }
+    })
     openVideoNotes.mockResolvedValue(undefined)
+    openSiblingVideo.mockResolvedValue(undefined)
+    updateSettings.mockImplementation(async (patch: Partial<AppSettings>) => {
+      useAppStore.setState((state) => ({
+        settings: { ...state.settings, ...patch }
+      }))
+    })
     openExternal.mockResolvedValue({ ok: true, value: undefined })
     revealTracked.mockResolvedValue({ ok: true, value: undefined })
 
@@ -108,19 +159,37 @@ describe('VideoDocument player and Markdown bookmark drawer', () => {
           deleteBookmark,
           captureFrame,
           getPlaybackState,
-          savePlaybackState
+          savePlaybackState,
+          listPlaylist,
+          pickSubtitle,
+          setPlaying,
+          getCapabilities
         },
         files: { revealTracked },
         system: { openExternal }
       } as unknown as LiResearchApi
     })
-    useAppStore.setState({ openVideoNotes })
+    useAppStore.setState({
+      openVideoNotes,
+      openSiblingVideo,
+      updateSettings,
+      settings: baseSettings,
+      persistedSettings: baseSettings,
+      pendingVideoAutoPlay: null
+    })
   })
 
   afterEach(() => {
     cleanup()
     vi.clearAllMocks()
-    useAppStore.setState({ openVideoNotes: originalOpenVideoNotes })
+    useAppStore.setState({
+      openVideoNotes: originalOpenVideoNotes,
+      openSiblingVideo: originalOpenSiblingVideo,
+      updateSettings: originalUpdateSettings,
+      settings: originalSettings,
+      persistedSettings: originalSettings,
+      pendingVideoAutoPlay: null
+    })
   })
 
   it('displays the project LiResearch Notes path, creates a timed Markdown bookmark, seeks via runtime, and deletes cleanly', async () => {
@@ -239,5 +308,86 @@ describe('VideoDocument player and Markdown bookmark drawer', () => {
     expect((screen.getByLabelText('Bookmark Markdown note') as HTMLTextAreaElement).value).toContain(
       '> Latency dropped by forty percent.'
     )
+  })
+
+  it('supports Continue to next file countdown, persistent auto-next toggle, Queue navigation, smart unfinished resume, external subtitles, and sleep prevention', async () => {
+    getPlaybackState.mockResolvedValue({
+      ok: true,
+      value: { fileId: FILE_ID, positionSeconds: 95, playbackRate: 1.5, updatedAt: 1 }
+    })
+    pickSubtitle.mockResolvedValue({
+      ok: true,
+      value: {
+        id: 'external:/tmp/external.srt',
+        label: 'external.srt',
+        format: 'srt',
+        vttContent: 'WEBVTT\n\n00:00:05.000 --> 00:00:08.000\nExternal subtitle line.\n'
+      }
+    })
+
+    render(<VideoDocument document={makeVideoDocument()} />)
+
+    const videoEl = document.querySelector('video') as HTMLVideoElement
+    Object.defineProperty(videoEl, 'duration', { configurable: true, value: 300 })
+    Object.defineProperty(videoEl, 'readyState', { configurable: true, value: 4 })
+    fireEvent(videoEl, new Event('loadedmetadata'))
+
+    // Smart unfinished resume restores 95s and shows Start over pill.
+    expect(await screen.findByText('Resumed at 01:35')).toBeVisible()
+    expect(videoEl.currentTime).toBe(95)
+    expect(videoEl.playbackRate).toBe(1.5)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start over' }))
+    expect(videoEl.currentTime).toBe(0)
+
+    // Playing engages display sleep prevention; pausing releases it.
+    fireEvent(videoEl, new Event('play'))
+    await waitFor(() => expect(setPlaying).toHaveBeenCalledWith(true))
+    fireEvent(videoEl, new Event('pause'))
+    await waitFor(() => expect(setPlaying).toHaveBeenCalledWith(false))
+
+    // Ending resets saved position to 0 and triggers Up Next countdown when auto-next is enabled.
+    videoEl.currentTime = 299
+    fireEvent(videoEl, new Event('ended'))
+
+    await waitFor(() => {
+      expect(savePlaybackState).toHaveBeenCalledWith(expect.objectContaining({
+        fileId: FILE_ID,
+        positionSeconds: 0,
+        playbackRate: 1.5
+      }))
+    })
+    expect(await screen.findByText(/Up next in 5s/i)).toBeVisible()
+    expect(screen.getByText('session-02.mp4')).toBeVisible()
+
+    // Clicking Play now advances with autoPlay enabled.
+    fireEvent.click(screen.getByRole('button', { name: /Play now/i }))
+    expect(openSiblingVideo).toHaveBeenCalledWith(FILE_ID, 'session-02.mp4', {
+      autoPlay: true,
+      playbackRate: 1.5
+    })
+
+    // Turning Auto-next off prevents Up Next countdown on ended.
+    fireEvent.click(screen.getByRole('button', { name: 'Disable continue to next file' }))
+    await waitFor(() => {
+      expect(updateSettings).toHaveBeenCalledWith({ videoAutoPlayNext: false })
+    })
+    fireEvent(videoEl, new Event('ended'))
+    expect(screen.queryByText(/Up next in/i)).not.toBeInTheDocument()
+
+    // Queue tab lists sibling videos with resume badges and navigates on click.
+    fireEvent.click(screen.getByRole('tab', { name: /Queue/i }))
+    expect(await screen.findByText('Resume 00:45')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: /session-10\.mp4/i }))
+    expect(openSiblingVideo).toHaveBeenCalledWith(FILE_ID, 'session-10.mp4', {
+      autoPlay: true,
+      playbackRate: 1.5
+    })
+
+    // External subtitle picker loads a subtitle track and renders it in the Transcript pane.
+    fireEvent.click(screen.getByRole('tab', { name: /Transcript/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Load \.srt \/ \.vtt/i }))
+    await waitFor(() => expect(pickSubtitle).toHaveBeenCalledOnce())
+    expect(await screen.findByText('External subtitle line.')).toBeVisible()
   })
 })

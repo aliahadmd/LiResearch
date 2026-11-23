@@ -302,4 +302,89 @@ describe('WorkspaceService video player and project-root Markdown bookmark notes
     })
     expect(notes.subtitleVtt).toContain('Primary SRT line.')
   })
+
+  it('lists sibling videos in natural numeric order with unfinished resume positions and opens siblings safely', async () => {
+    const { projectDir, workspace } = await createHarness()
+    const folder = join(projectDir, 'course')
+    await mkdir(folder, { recursive: true })
+    await writeFile(join(folder, 'Lecture 1.mp4'), MINIMAL_MP4)
+    await writeFile(join(folder, 'Lecture 2.mp4'), MINIMAL_MP4)
+    await writeFile(join(folder, 'Lecture 10.mp4'), MINIMAL_MP4)
+    await writeFile(join(folder, 'notes.md'), '# Ignored in video playlist\n')
+
+    const snapshot = await workspace.addProjectPath(projectDir, {
+      scopeMode: 'all',
+      includePaths: [],
+      excludePatterns: [],
+      enabledDocumentKinds: [...ALL_PROJECT_DOCUMENT_KINDS],
+      pinned: false
+    })
+    const project = snapshot.projects[0]!
+
+    const lecture1 = await workspace.openDocument({
+      kind: 'project',
+      projectId: project.id,
+      relativePath: 'course/Lecture 1.mp4'
+    })
+    const lecture2 = await workspace.openDocument({
+      kind: 'project',
+      projectId: project.id,
+      relativePath: 'course/Lecture 2.mp4'
+    })
+    const lecture10 = await workspace.openDocument({
+      kind: 'project',
+      projectId: project.id,
+      relativePath: 'course/Lecture 10.mp4'
+    })
+
+    // Lecture 2 is unfinished (85s), Lecture 10 finished (reset to 0s).
+    workspace.saveVideoPlaybackState({ fileId: lecture2.id, positionSeconds: 85, playbackRate: 1.25 })
+    workspace.saveVideoPlaybackState({ fileId: lecture10.id, positionSeconds: 0, playbackRate: 1 })
+
+    const playlist = await workspace.listVideoPlaylist(lecture1.id)
+    expect(playlist.folderLabel).toBe('course')
+    expect(playlist.currentIndex).toBe(0)
+    expect(playlist.items.map((item) => item.name)).toEqual([
+      'Lecture 1.mp4',
+      'Lecture 2.mp4',
+      'Lecture 10.mp4'
+    ])
+    expect(playlist.items[0]?.current).toBe(true)
+    expect(playlist.items[1]?.resumePositionSeconds).toBe(85)
+    expect(playlist.items[2]?.resumePositionSeconds).toBeUndefined()
+
+    const openedNext = await workspace.openSiblingVideo(lecture1.id, 'Lecture 2.mp4')
+    expect(openedNext.id).toBe(lecture2.id)
+    expect(openedNext.documentKind).toBe('video')
+
+    await expect(workspace.openSiblingVideo(lecture1.id, '../outside.mp4')).rejects.toThrow(/Sibling filename is invalid/i)
+    await expect(workspace.openSiblingVideo(lecture1.id, 'notes.md')).rejects.toThrow(/supported video file/i)
+  })
+
+  it('loads external .srt and .vtt subtitle files and rejects unsupported extensions', async () => {
+    const { rootDir, workspace } = await createHarness()
+    const externalSrt = join(rootDir, 'captions.es.srt')
+    const externalVtt = join(rootDir, 'captions.vtt')
+    const unsupported = join(rootDir, 'notes.txt')
+    await writeFile(externalSrt, '1\n00:00:04,000 --> 00:00:07,500\nHola mundo\n')
+    await writeFile(externalVtt, 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nDirect VTT\n')
+    await writeFile(unsupported, 'plain text')
+
+    const srtTrack = await workspace.readExternalSubtitleFile(externalSrt)
+    expect(srtTrack).toMatchObject({
+      format: 'srt',
+      label: 'captions.es.srt (External)'
+    })
+    expect(srtTrack.vttContent).toContain('WEBVTT')
+    expect(srtTrack.vttContent).toContain('00:00:04.000 --> 00:00:07.500')
+
+    const vttTrack = await workspace.readExternalSubtitleFile(externalVtt)
+    expect(vttTrack).toMatchObject({
+      format: 'vtt',
+      label: 'captions.vtt (External)'
+    })
+    expect(vttTrack.vttContent).toContain('Direct VTT')
+
+    await expect(workspace.readExternalSubtitleFile(unsupported)).rejects.toThrow(/Only \.vtt and \.srt/i)
+  })
 })

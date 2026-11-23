@@ -102,6 +102,29 @@ export interface SaveVideoPlaybackStateRequest {
   playbackRate: number
 }
 
+export interface VideoPlaylistItem {
+  name: string
+  current: boolean
+  resumePositionSeconds?: number
+}
+
+export interface VideoPlaylistState {
+  folderLabel: string
+  currentIndex: number
+  items: VideoPlaylistItem[]
+}
+
+export interface OpenSiblingVideoRequest {
+  fileId: string
+  siblingName: string
+}
+
+export interface VideoMediaCapabilities {
+  hardwareAccelerationRequested: boolean
+  hardwareDecodeStatus: string
+  hardwareDecodeActive: boolean
+}
+
 export type ErrorCode =
   | 'CANCELLED'
   | 'INVALID_PATH'
@@ -504,6 +527,8 @@ export interface AppSettings extends ReadingSettings {
   sidebarWidth: number
   sidebarCollapsed: boolean
   completedOnboardingVersion: number
+  videoAutoPlayNext: boolean
+  videoHardwareAcceleration: boolean
 }
 
 export interface BootstrapData {
@@ -660,6 +685,11 @@ export interface LiResearchApi {
     openNotesDocument(fileId: string, preferredProjectId?: string): Promise<Result<DocumentSnapshot>>
     getPlaybackState(fileId: string): Promise<Result<VideoPlaybackState | null>>
     savePlaybackState(request: SaveVideoPlaybackStateRequest): Promise<Result<void>>
+    listPlaylist(fileId: string): Promise<Result<VideoPlaylistState>>
+    openSibling(request: OpenSiblingVideoRequest): Promise<Result<DocumentSnapshot>>
+    pickSubtitle(): Promise<Result<VideoSubtitleTrack>>
+    setPlaying(playing: boolean): Promise<Result<void>>
+    getCapabilities(): Promise<Result<VideoMediaCapabilities>>
   }
   files: {
     create(request: CreateEntryRequest | CreateStandaloneDocumentRequest): Promise<Result<DocumentSnapshot>>
@@ -745,5 +775,10 @@ export const IPC = {
   videoCaptureFrame: 'video:capture-frame',
   videoOpenNotesDocument: 'video:open-notes-document',
   videoGetPlaybackState: 'video:get-playback-state',
-  videoSavePlaybackState: 'video:save-playback-state'
+  videoSavePlaybackState: 'video:save-playback-state',
+  videoListPlaylist: 'video:list-playlist',
+  videoOpenSibling: 'video:open-sibling',
+  videoPickSubtitle: 'video:pick-subtitle',
+  videoSetPlaying: 'video:set-playing',
+  videoGetCapabilities: 'video:get-capabilities'
 } as const

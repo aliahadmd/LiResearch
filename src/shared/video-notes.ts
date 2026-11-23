@@ -612,6 +612,25 @@ export function parseWebVttCues(vtt: string): SubtitleCue[] {
   return cues
 }
 
+export function shiftWebVttTimestamps(vtt: string, offsetSeconds: number): string {
+  if (!Number.isFinite(offsetSeconds) || Math.abs(offsetSeconds) < 0.001) return vtt
+  const normalized = vtt.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+  const timingPattern = /^((?:\d{1,3}:)?\d{1,2}:\d{1,2}(?:[.,]\d{1,3})?)\s*-->\s*((?:\d{1,3}:)?\d{1,2}:\d{1,2}(?:[.,]\d{1,3})?)(.*)$/
+  return normalized
+    .split('\n')
+    .map((line) => {
+      const match = timingPattern.exec(line.trim())
+      if (!match) return line
+      const start = parseSubtitleCueTime(match[1]!)
+      const end = parseSubtitleCueTime(match[2]!)
+      if (start === null || end === null) return line
+      const shiftedStart = Math.max(0, start + offsetSeconds)
+      const shiftedEnd = Math.max(shiftedStart + 0.05, end + offsetSeconds)
+      return `${formatVttTimestamp(shiftedStart)} --> ${formatVttTimestamp(shiftedEnd)}${match[3] ?? ''}`
+    })
+    .join('\n')
+}
+
 export function buildVideoTimestampMarkdownLink(
   videoLinkPath: string,
   startSeconds: number,

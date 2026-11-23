@@ -9,6 +9,8 @@ const baseSettings = {
   sidebarWidth: 320,
   sidebarCollapsed: false,
   completedOnboardingVersion: 1,
+  videoAutoPlayNext: true,
+  videoHardwareAcceleration: true,
   ...DEFAULT_READING_SETTINGS
 }
 

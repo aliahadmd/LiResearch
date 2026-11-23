@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
-import { AppDatabase } from '@main/services/database'
+import { AppDatabase, readHardwareAccelerationPreference } from '@main/services/database'
 import { DEFAULT_READING_SETTINGS } from '@shared/reading'
 
 const created: string[] = []
@@ -31,8 +31,11 @@ describe('application metadata database', () => {
       sidebarWidth: 320,
       sidebarCollapsed: false,
       completedOnboardingVersion: 0,
+      videoAutoPlayNext: true,
+      videoHardwareAcceleration: true,
       ...DEFAULT_READING_SETTINGS
     })
+    expect(readHardwareAccelerationPreference(directory)).toBe(true)
     database.setSettings({
       theme: 'dark',
       accent: 'rose',
@@ -40,12 +43,15 @@ describe('application metadata database', () => {
       sidebarWidth: 368,
       sidebarCollapsed: true,
       completedOnboardingVersion: 1,
+      videoAutoPlayNext: false,
+      videoHardwareAcceleration: false,
       readingFont: 'iowan',
       readingFontSize: 19,
       readingLineHeight: 'relaxed',
       readingColumnWidth: 'narrow',
       readingSurface: 'paper'
     })
+    expect(readHardwareAccelerationPreference(directory)).toBe(false)
     const environment = database.createEnvironment('Personal')
     const project = database.addProject(environment.id, '/notes', 'notes')
     expect(project.enabledDocumentKinds).toEqual(['markdown'])
@@ -86,6 +92,8 @@ describe('application metadata database', () => {
       sidebarWidth: 368,
       sidebarCollapsed: true,
       completedOnboardingVersion: 1,
+      videoAutoPlayNext: false,
+      videoHardwareAcceleration: false,
       readingFont: 'iowan',
       readingFontSize: 19,
       readingLineHeight: 'relaxed',
