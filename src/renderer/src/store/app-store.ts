@@ -3,7 +3,7 @@ import { toast } from 'sonner'
 import type {
   Accent,
   AppSettings,
-  DocumentKind,
+  CreatableDocumentKind,
   DocumentSnapshot,
   DocumentTarget,
   EnvironmentEvent,
@@ -24,6 +24,7 @@ import type {
 import { isTextDocumentKind, MAX_DROPPED_DOCUMENTS } from '@shared/documents'
 import { findNearestLiteralMatch, matchesLiteral } from '@shared/search'
 import { DEFAULT_READING_SETTINGS } from '@shared/reading'
+import { parseMediaTimeFragment } from '@shared/video-notes'
 import {
   cleanupDocumentRuntime,
   getDocumentRuntime
@@ -54,6 +55,7 @@ interface AppState {
   documentTransitioning: boolean
   selectedProjectId: string | null
   selectedFolderPath: string
+  notesSyncVersion: number
   initialize(): Promise<void>
   flushDocuments(): Promise<boolean>
   saveDirtyCopies(): Promise<boolean>
@@ -69,10 +71,11 @@ interface AppState {
   updateProject(request: UpdateProjectRequest): Promise<boolean>
   removeProject(projectId: string): Promise<void>
   openFile(): Promise<void>
-  createFile(name?: string, documentKind?: Exclude<DocumentKind, 'pdf'>): Promise<void>
+  createFile(name?: string, documentKind?: CreatableDocumentKind): Promise<void>
   createFolder(name: string): Promise<void>
   openDocument(target: DocumentTarget): Promise<void>
   openRelativeDocument(fileId: string, target: string): Promise<void>
+  openVideoNotes(fileId: string, preferredProjectId?: string): Promise<void>
   openSearchMatch(
     match: GlobalSearchMatch,
     query: string,
@@ -499,6 +502,7 @@ export const useAppStore = create<AppState>((set, get) => {
     documentTransitioning: false,
     selectedProjectId: null,
     selectedFolderPath: '',
+    notesSyncVersion: 0,
 
     async initialize() {
       if (initializePromise) return initializePromise
@@ -765,7 +769,23 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     async openRelativeDocument(fileId, target) {
-      const result = await window.liresearch.document.openRelative(fileId, target)
+      const hashIndex = target.indexOf('#')
+      const cleanTarget = hashIndex >= 0 ? target.slice(0, hashIndex) : target
+      const fragment = hashIndex >= 0 ? target.slice(hashIndex) : ''
+      const result = await window.liresearch.document.openRelative(fileId, cleanTarget)
+      if (!result.ok) return withoutCancelled(result.error)
+      await ingestDocument(result.value)
+      if (result.value.documentKind === 'video' && fragment) {
+        const mediaTime = parseMediaTimeFragment(fragment)
+        if (mediaTime) {
+          const runtime = getDocumentRuntime(result.value.id) ?? await waitForDocumentRuntime(result.value.id)
+          runtime?.seekTo?.(mediaTime.startSeconds, mediaTime.endSeconds)
+        }
+      }
+    },
+
+    async openVideoNotes(fileId, preferredProjectId) {
+      const result = await window.liresearch.video.openNotesDocument(fileId, preferredProjectId)
       if (!result.ok) return withoutCancelled(result.error)
       await ingestDocument(result.value)
     },
@@ -952,7 +972,11 @@ export const useAppStore = create<AppState>((set, get) => {
         .then(() => saveDocumentNow(fileId, force))
       saveOperations.set(fileId, operation)
       try {
-        return await operation
+        const saved = await operation
+        if (saved && get().documents.some((candidate) => candidate.id === fileId && candidate.documentKind === 'markdown')) {
+          set((state) => ({ notesSyncVersion: state.notesSyncVersion + 1 }))
+        }
+        return saved
       } finally {
         if (saveOperations.get(fileId) === operation) saveOperations.delete(fileId)
       }
@@ -965,7 +989,11 @@ export const useAppStore = create<AppState>((set, get) => {
         .then(() => saveDocumentNow(fileId, false, true))
       saveOperations.set(fileId, operation)
       try {
-        return await operation
+        const saved = await operation
+        if (saved && get().documents.some((candidate) => candidate.id === fileId && candidate.documentKind === 'markdown')) {
+          set((state) => ({ notesSyncVersion: state.notesSyncVersion + 1 }))
+        }
+        return saved
       } finally {
         if (saveOperations.get(fileId) === operation) saveOperations.delete(fileId)
       }
@@ -1052,6 +1080,9 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     async handleEnvironmentEvent(event) {
+      if (event.type === 'changed' || event.type === 'added' || event.type === 'removed') {
+        set((state) => ({ notesSyncVersion: state.notesSyncVersion + 1 }))
+      }
       if (event.type === 'tree-changed' || event.type === 'added' || event.isDirectory) await get().refreshEnvironment()
       if (!event.fileId) return
       const document = get().documents.find((candidate) => candidate.id === event.fileId)

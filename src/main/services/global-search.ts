@@ -100,6 +100,7 @@ export class GlobalSearchService {
     const includedPaths = new Set<string>()
     for (const project of projects) {
       for (const file of this.database.listProjectIndex(project.id)) {
+        if (file.documentKind === 'video') continue
         const path = resolve(project.path, file.relativePath)
         if (includedPaths.has(path)) continue
         includedPaths.add(path)
@@ -122,6 +123,7 @@ export class GlobalSearchService {
         .filter((file) => !file.projectId && !file.missing)
         .sort((left, right) => right.lastOpenedAt - left.lastOpenedAt)
       for (const file of standalone) {
+        if (file.documentKind === 'video') continue
         if (includedPaths.has(file.path)) continue
         includedPaths.add(file.path)
         candidates.push(this.standaloneCandidate(file, overrideByPath.get(file.path)))

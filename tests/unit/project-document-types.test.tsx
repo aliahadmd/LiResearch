@@ -14,7 +14,8 @@ const counts: DocumentKindCounts = {
   docx: 3,
   pdf: 2,
   xlsx: 1,
-  pptx: 1
+  pptx: 1,
+  video: 2
 }
 
 afterEach(cleanup)

@@ -36,6 +36,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import type {
+  CreatableDocumentKind,
   DocumentKind,
   IndexedFileSummary,
   ProjectSummary,
@@ -82,7 +83,7 @@ interface SidebarProps {
   onShowTutorial?(): void
 }
 type FormKind = 'environment' | 'rename-environment' | 'project' | 'file' | 'folder' | null
-type NewDocumentKind = Exclude<DocumentKind, 'pdf'>
+type NewDocumentKind = CreatableDocumentKind
 
 export function Sidebar({ compact = false, onShowTutorial }: SidebarProps): React.JSX.Element {
   const environment = useAppStore((state) => state.environment)
@@ -546,7 +547,7 @@ export function Sidebar({ compact = false, onShowTutorial }: SidebarProps): Reac
                 <span className="px-[5px] pt-0.5 pb-1 text-[9px] font-[650] text-foreground-muted uppercase">Indexed files</span>
                 {searchResults.map((file) => (
                   <button className="flex min-h-[39px] min-w-0 items-center gap-[7px] rounded-[7px] border-0 bg-transparent px-[6px] py-1 text-left text-foreground-soft hover:bg-surface-hover hover:text-foreground" key={`${file.projectId}:${file.relativePath}`} onClick={() => void openDocument({ kind: 'project', projectId: file.projectId, relativePath: file.relativePath })}>
-                    <FileText className="shrink-0 text-foreground-muted" size={13} />
+                    <DocumentKindIcon kind={file.documentKind} size={13} />
                     <span className="block min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap"><strong className="block min-w-0 overflow-hidden text-[11px] font-[590] text-ellipsis whitespace-nowrap text-foreground">{file.name}</strong><small className="block min-w-0 overflow-hidden text-[9px] text-ellipsis whitespace-nowrap text-foreground-muted">{file.location}</small></span>
                   </button>
                 ))}

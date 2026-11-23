@@ -34,6 +34,9 @@ const XlsxDocument = lazy(() => import('./XlsxDocument').then((module) => ({
 const PptxDocument = lazy(() => import('./PptxDocument').then((module) => ({
   default: module.PptxDocument
 })))
+const VideoDocument = lazy(() => import('./VideoDocument').then((module) => ({
+  default: module.VideoDocument
+})))
 
 export const DocumentAdapterRegistry: Readonly<Record<DocumentKind, DocumentAdapterDefinition>> = {
   markdown: {
@@ -65,5 +68,10 @@ export const DocumentAdapterRegistry: Readonly<Record<DocumentKind, DocumentAdap
     kind: 'pptx',
     capabilities: DOCUMENT_CAPABILITIES.pptx,
     component: PptxDocument
+  },
+  video: {
+    kind: 'video',
+    capabilities: DOCUMENT_CAPABILITIES.video,
+    component: VideoDocument
   }
 }

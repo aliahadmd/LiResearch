@@ -1,4 +1,4 @@
-import { useMemo, type MouseEvent, type Ref } from 'react'
+import { memo, useMemo, type MouseEvent, type Ref } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import type { PluggableList } from 'unified'
 import type { PreviewSourceTarget } from '@shared/contracts'
@@ -60,7 +60,7 @@ function sourceDataAttributes(props: Record<string, unknown>): MarkdownSourceDat
   }
 }
 
-export function MarkdownContent({
+export const MarkdownContent = memo(function MarkdownContent({
   content,
   documentId,
   fallbackTitle,
@@ -114,13 +114,19 @@ export function MarkdownContent({
                 return
               }
               event.preventDefault()
-              let target = href.split('#')[0] ?? ''
+              const hashIndex = href.indexOf('#')
+              let target = hashIndex >= 0 ? href.slice(0, hashIndex) : href
+              const fragment = hashIndex >= 0 ? href.slice(hashIndex) : ''
               try {
                 target = decodeURIComponent(target)
               } catch {
                 // The main process still validates an undecodable local path.
               }
-              if (/\.(md|markdown)$/i.test(target)) onOpenRelativeDocument?.(target)
+              if (/\.(md|markdown)$/i.test(target)) {
+                onOpenRelativeDocument?.(target)
+              } else if (/\.(mp4|m4v|webm|mov|mkv)$/i.test(target)) {
+                onOpenRelativeDocument?.(fragment ? `${target}${fragment}` : target)
+              }
             }}
           >
             <LinkedImageContext.Provider value>{children}</LinkedImageContext.Provider>
@@ -220,4 +226,4 @@ export function MarkdownContent({
       </ReactMarkdown>
     </article>
   )
-}
+})

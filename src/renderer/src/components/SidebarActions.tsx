@@ -1,6 +1,6 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { ChevronDown, FileText, FolderOpen, FolderPlus, Plus, SlidersHorizontal } from 'lucide-react'
-import type { DocumentKind } from '@shared/contracts'
+import type { CreatableDocumentKind, DocumentKind } from '@shared/contracts'
 import { cn } from '@renderer/lib/cn'
 import {
   dropdownContentClasses, dropdownItemClasses, dropdownLabelClasses,
@@ -13,7 +13,7 @@ interface SidebarActionsProps {
   enabledDocumentKinds?: readonly DocumentKind[]
   onAddFolder(): void
   onOpenFile(): void
-  onCreateDocument(kind: Exclude<DocumentKind, 'pdf'>): void
+  onCreateDocument(kind: CreatableDocumentKind): void
   onCreateFolder(): void
   onCreateProject(): void
   onManageTypes?(): void

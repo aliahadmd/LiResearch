@@ -112,7 +112,7 @@ export function QuickOpenDialog(): React.JSX.Element {
             ))}
             {currentResults.length === 0 && <div className="grid min-h-[120px] place-items-center text-[11px] text-foreground-muted">{query ? 'No indexed files match your search.' : 'No project files are indexed yet.'}</div>}
           </div>
-          <div className="quick-open-footer flex h-[29px] items-center gap-[13px] border-t border-border bg-surface px-3 text-[8px] text-foreground-muted"><span>↑↓ Navigate</span><span>↵ Open</span><span>Esc Close</span></div>
+          <div className="quick-open-footer flex h-[30px] items-center gap-[13px] border-t border-border bg-surface px-3 text-[10px] text-foreground-muted"><span>↑↓ Navigate</span><span>↵ Open</span><span>Esc Close</span></div>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

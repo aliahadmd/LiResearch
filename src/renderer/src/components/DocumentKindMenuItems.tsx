@@ -1,12 +1,12 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { FileCode2, FileText, SlidersHorizontal } from 'lucide-react'
-import type { DocumentKind } from '@shared/contracts'
+import type { CreatableDocumentKind, DocumentKind } from '@shared/contracts'
 import { dropdownItemClasses, dropdownSeparatorClasses } from '@renderer/lib/ui-styles'
 import { DocumentKindIcon } from './DocumentKindIcon'
 
 export function DocumentKindMenuItems({ enabledKinds, onSelect, onManage }: {
   enabledKinds?: readonly DocumentKind[]
-  onSelect(kind: Exclude<DocumentKind, 'pdf'>): void
+  onSelect(kind: CreatableDocumentKind): void
   onManage?(): void
 }): React.JSX.Element {
   const enabled = new Set<DocumentKind>(enabledKinds ?? ['markdown', 'html', 'docx', 'xlsx', 'pptx'])

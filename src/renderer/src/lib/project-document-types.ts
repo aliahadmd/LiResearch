@@ -15,7 +15,8 @@ export const PROJECT_DOCUMENT_TYPE_OPTIONS: ReadonlyArray<{
   { kind: 'pdf', label: 'PDF', extensions: '.pdf' },
   { kind: 'xlsx', label: 'Excel', extensions: '.xlsx' },
   { kind: 'pptx', label: 'PowerPoint', extensions: '.pptx' },
-  { kind: 'html', label: 'HTML', extensions: '.html, .htm' }
+  { kind: 'html', label: 'HTML', extensions: '.html, .htm' },
+  { kind: 'video', label: 'Video', extensions: '.mp4, .mov, .webm, .mkv' }
 ]
 
 export function filterProjectScopeTree(

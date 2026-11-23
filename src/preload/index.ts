@@ -111,6 +111,16 @@ const api: LiResearchApi = {
       return () => ipcRenderer.removeListener(IPC.createDocumentRequest, listener)
     }
   },
+  video: {
+    getNotes: (fileId, preferredProjectId) => ipcRenderer.invoke(IPC.videoGetNotes, { fileId, preferredProjectId }),
+    saveBookmark: (request) => ipcRenderer.invoke(IPC.videoSaveBookmark, request),
+    deleteBookmark: (request) => ipcRenderer.invoke(IPC.videoDeleteBookmark, request),
+    captureFrame: (request) => ipcRenderer.invoke(IPC.videoCaptureFrame, request),
+    openNotesDocument: (fileId, preferredProjectId) =>
+      ipcRenderer.invoke(IPC.videoOpenNotesDocument, { fileId, preferredProjectId }),
+    getPlaybackState: (fileId) => ipcRenderer.invoke(IPC.videoGetPlaybackState, fileId),
+    savePlaybackState: (request) => ipcRenderer.invoke(IPC.videoSavePlaybackState, request)
+  },
   files: {
     create: (request) => ipcRenderer.invoke(IPC.createEntry, request),
     createFolder: (request) => ipcRenderer.invoke(IPC.createFolder, request),

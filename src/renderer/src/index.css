@@ -407,37 +407,46 @@
   opacity: 0.9;
 }
 
-* {
-  box-sizing: border-box;
-}
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
 
-html,
-body,
-#root {
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  overflow: hidden;
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-size: 14px;
+    user-select: none;
+  }
+
+  button,
+  input {
+    font: inherit;
+  }
+
+  button {
+    color: inherit;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  a:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
 }
 
 .preview-scroll {
   scrollbar-gutter: stable;
-}
-
-body {
-  background: var(--bg);
-  color: var(--text);
-  font-size: 14px;
-  user-select: none;
-}
-
-button,
-input {
-  font: inherit;
-}
-
-button {
-  color: inherit;
 }
 
 .sidebar-brand-signature {
@@ -450,15 +459,139 @@ button {
   transform: translateY(1px);
 }
 
-button:focus-visible,
-input:focus-visible,
-a:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+.is-resizing-sidebar .workspace-grid {
+  transition: none !important;
 }
 
 .is-resizing-sidebar .sidebar-resizer::after {
   background: var(--accent);
+}
+
+/* Smooth GPU-composited entry/exit motion for overlays, popovers, dialogs & compact sheet. */
+@keyframes ui-overlay-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes ui-overlay-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes ui-dialog-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes ui-dialog-out {
+  from {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.97) translateY(2px);
+  }
+}
+
+@keyframes ui-global-search-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+@keyframes ui-popover-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes ui-popover-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+.dialog-overlay[data-state='open'] {
+  animation: ui-overlay-in 160ms var(--ease-out) both;
+}
+
+.dialog-overlay[data-state='closed'] {
+  animation: ui-overlay-out 130ms ease both;
+}
+
+.dialog-content[data-state='open'] {
+  animation: ui-dialog-in 190ms var(--ease-out) both;
+}
+
+.dialog-content[data-state='closed'] {
+  animation: ui-dialog-out 130ms ease both;
+}
+
+.global-search-dialog[data-state='open'] {
+  animation: ui-global-search-in 190ms var(--ease-out) both;
+}
+
+.dropdown-content[data-state='open'],
+.tooltip-content[data-state='open'] {
+  animation: ui-popover-in 150ms var(--ease-out) both;
+}
+
+.dropdown-content[data-state='closed'],
+.tooltip-content[data-state='closed'] {
+  animation: ui-popover-out 110ms ease both;
+}
+
+.compact-sidebar-layer {
+  pointer-events: none;
+  visibility: hidden;
+  transition: visibility 0s linear 210ms;
+}
+
+.compact-sidebar-layer[data-open='true'] {
+  pointer-events: auto;
+  visibility: visible;
+  transition: visibility 0s linear 0s;
+}
+
+.compact-sidebar-layer .sheet-backdrop {
+  opacity: 0;
+  transition: opacity 180ms var(--ease-out);
+}
+
+.compact-sidebar-layer[data-open='true'] .sheet-backdrop {
+  opacity: 1;
+}
+
+.compact-sidebar-layer .sheet-panel {
+  transform: translateX(-100%);
+  transition: transform 210ms var(--ease-out);
+  will-change: transform;
+}
+
+.compact-sidebar-layer[data-open='true'] .sheet-panel {
+  transform: translateX(0);
 }
 
 body.is-resizing-sidebar,
@@ -2039,7 +2172,7 @@ body.is-resizing-sidebar * {
   width: 30px;
   transform: none;
   opacity: .72;
-  transition: width 140ms ease, opacity 140ms ease;
+  transition: opacity 140ms var(--ease-out);
 }
 
 .liresearch-pptx-host .pptxv-titlebar-search::placeholder {
@@ -3628,6 +3761,14 @@ body.is-resizing-sidebar * {
   color: var(--text) !important;
 }
 
+.document-workspace:has(.compact-pane-switch) .heading-outline {
+  top: 92px;
+}
+
+.document-workspace:has(.compact-pane-switch) .editor-pane .cm-scroller {
+  padding-top: 60px;
+}
+
 @media (max-width: 959px) {
   .global-search-dialog,
   .global-search-dialog[data-state='closed'] {
@@ -3645,18 +3786,13 @@ body.is-resizing-sidebar * {
     box-shadow: none;
   }
 
+  .global-search-dialog[data-state='open'] {
+    animation: ui-overlay-in 160ms var(--ease-out) both;
+  }
+
   .global-search-scope-popover {
     z-index: 230;
   }
-
-  .document-workspace:has(.compact-pane-switch) .heading-outline {
-    top: 92px;
-  }
-
-  .document-workspace:has(.compact-pane-switch) .editor-pane .cm-scroller {
-    padding-top: 60px;
-  }
-
 }
 
 @media (max-width: 760px) {
@@ -3813,8 +3949,13 @@ body.is-resizing-sidebar * {
     animation-duration: 1.4s;
   }
 
-  .onboarding-step {
-    animation: none;
+  .onboarding-step,
+  .dialog-overlay,
+  .dialog-content,
+  .global-search-dialog,
+  .dropdown-content,
+  .tooltip-content {
+    animation: none !important;
   }
 
   .editor-pane .cm-line.source-reveal-flash {

@@ -14,11 +14,93 @@ export const THEME_PRESETS = [
 ] as const
 export type ThemePreset = (typeof THEME_PRESETS)[number]
 export type SaveStatus = 'editing' | 'saving' | 'saved' | 'conflict' | 'error'
-export type DocumentKind = 'markdown' | 'html' | 'docx' | 'pdf' | 'xlsx' | 'pptx'
+export type DocumentKind = 'markdown' | 'html' | 'docx' | 'pdf' | 'xlsx' | 'pptx' | 'video'
 export type TextDocumentKind = Extract<DocumentKind, 'markdown' | 'html'>
-export type BinaryDocumentKind = Extract<DocumentKind, 'docx' | 'pdf' | 'xlsx' | 'pptx'>
+export type BinaryDocumentKind = Extract<DocumentKind, 'docx' | 'pdf' | 'xlsx' | 'pptx' | 'video'>
+export type CreatableDocumentKind = Exclude<DocumentKind, 'pdf' | 'video'>
 export type DocumentActor = 'user' | 'agent' | 'system'
 export type DocumentKindCounts = Record<DocumentKind, number>
+
+export const VIDEO_BOOKMARK_COLORS = ['default', 'indigo', 'amber', 'emerald', 'rose'] as const
+export type VideoBookmarkColor = (typeof VIDEO_BOOKMARK_COLORS)[number]
+
+export interface VideoBookmark {
+  id: string
+  startSeconds: number
+  endSeconds?: number
+  title: string
+  body: string
+  color: VideoBookmarkColor
+}
+
+export interface VideoSubtitleTrack {
+  id: string
+  label: string
+  language?: string
+  format: 'vtt' | 'srt'
+  vttContent: string
+}
+
+export interface VideoNotesState {
+  videoFileId: string
+  projectId?: string
+  projectName?: string
+  noteRelativePath?: string
+  noteFullPath: string
+  noteDisplayPath: string
+  noteFileId?: string
+  noteMarkdown?: string
+  videoLinkPath?: string
+  exists: boolean
+  bookmarks: VideoBookmark[]
+  subtitleVtt?: string
+  subtitleLabel?: string
+  subtitleTracks?: VideoSubtitleTrack[]
+}
+
+export interface VideoPlaybackState {
+  positionSeconds: number
+  playbackRate: number
+  updatedAt: number
+}
+
+export interface SaveVideoBookmarkRequest {
+  fileId: string
+  preferredProjectId?: string
+  bookmark: {
+    id?: string
+    startSeconds: number
+    endSeconds?: number
+    title: string
+    body: string
+    color: VideoBookmarkColor
+  }
+  videoDuration?: number
+}
+
+export interface DeleteVideoBookmarkRequest {
+  fileId: string
+  preferredProjectId?: string
+  bookmarkId: string
+}
+
+export interface CaptureVideoFrameRequest {
+  fileId: string
+  preferredProjectId?: string
+  timestampSeconds: number
+  pngBase64: string
+}
+
+export interface CaptureVideoFrameResult {
+  relativeAssetPath: string
+  markdownSnippet: string
+}
+
+export interface SaveVideoPlaybackStateRequest {
+  fileId: string
+  positionSeconds: number
+  playbackRate: number
+}
 
 export type ErrorCode =
   | 'CANCELLED'
@@ -412,6 +494,7 @@ export interface DocumentCapabilitiesByKind {
   pdf: DocumentCapabilities
   xlsx: DocumentCapabilities
   pptx: DocumentCapabilities
+  video: DocumentCapabilities
 }
 
 export interface AppSettings extends ReadingSettings {
@@ -480,11 +563,11 @@ export interface CreateEntryRequest {
   projectId: string
   parentPath: string
   name: string
-  documentKind?: Exclude<DocumentKind, 'pdf'>
+  documentKind?: CreatableDocumentKind
 }
 
 export interface CreateStandaloneDocumentRequest {
-  documentKind: Exclude<DocumentKind, 'pdf'>
+  documentKind: CreatableDocumentKind
 }
 
 export interface RenameEntryRequest {
@@ -567,7 +650,16 @@ export interface LiResearchApi {
     onEvent(callback: (event: EnvironmentEvent) => void): () => void
     onOpenFileRequest(callback: (request: OpenFileRequest) => void): () => void
     onOpenDocumentRequest(callback: () => void): () => void
-    onCreateDocumentRequest(callback: (kind: Exclude<DocumentKind, 'pdf'>) => void): () => void
+    onCreateDocumentRequest(callback: (kind: CreatableDocumentKind) => void): () => void
+  }
+  video: {
+    getNotes(fileId: string, preferredProjectId?: string): Promise<Result<VideoNotesState>>
+    saveBookmark(request: SaveVideoBookmarkRequest): Promise<Result<VideoNotesState>>
+    deleteBookmark(request: DeleteVideoBookmarkRequest): Promise<Result<VideoNotesState>>
+    captureFrame(request: CaptureVideoFrameRequest): Promise<Result<CaptureVideoFrameResult>>
+    openNotesDocument(fileId: string, preferredProjectId?: string): Promise<Result<DocumentSnapshot>>
+    getPlaybackState(fileId: string): Promise<Result<VideoPlaybackState | null>>
+    savePlaybackState(request: SaveVideoPlaybackStateRequest): Promise<Result<void>>
   }
   files: {
     create(request: CreateEntryRequest | CreateStandaloneDocumentRequest): Promise<Result<DocumentSnapshot>>
@@ -646,5 +738,12 @@ export const IPC = {
   updateSettings: 'settings:update',
   exportDocument: 'export:document',
   openExternal: 'system:open-external',
-  openInBrowser: 'system:open-in-browser'
+  openInBrowser: 'system:open-in-browser',
+  videoGetNotes: 'video:get-notes',
+  videoSaveBookmark: 'video:save-bookmark',
+  videoDeleteBookmark: 'video:delete-bookmark',
+  videoCaptureFrame: 'video:capture-frame',
+  videoOpenNotesDocument: 'video:open-notes-document',
+  videoGetPlaybackState: 'video:get-playback-state',
+  videoSavePlaybackState: 'video:save-playback-state'
 } as const

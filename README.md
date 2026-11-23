@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>One calm workspace for all your research documents, right on your Mac.</strong><br>
-  Read, edit, organize, and search Markdown, Word, Excel, PowerPoint, PDF, and HTML files in place. Fully offline.
+  Read, edit, watch, organize, and search Markdown, Word, Excel, PowerPoint, PDF, HTML, and Video files in place. Fully offline.
 </p>
 
 <p align="center">
@@ -21,7 +21,7 @@
 
 Research ends up scattered across notes, reports, spreadsheets, slide decks, and PDFs. LiResearch brings them into one window without moving, copying, converting, or uploading anything. Your files stay exactly where they are on disk, and every format opens in a tool built for it.
 
-- **Every format in one place.** Markdown, HTML, Word (.docx), PDF, Excel (.xlsx), and PowerPoint (.pptx).
+- **Every format in one place.** Markdown, HTML, Word (.docx), PDF, Excel (.xlsx), PowerPoint (.pptx), and Video (.mp4, .m4v, .webm, .mov, .mkv).
 - **Your files never move.** LiResearch opens documents where they already live and saves changes back to the same file.
 - **Private by design.** No account, no cloud, no tracking. It works without an internet connection.
 - **Find the passage, not just the file.** Search inside every document at once and jump straight to the match.
@@ -122,6 +122,10 @@ Read PDFs with selectable text, search, and an outline. Fill in forms, highlight
 ### HTML
 
 Edit HTML source with a live preview next to it. The preview runs with scripts, forms, and network access turned off, so opening a page is always safe.
+
+### Video
+
+Play local research recordings (`.mp4`, `.m4v`, `.webm`, `.mov`, `.mkv`) with byte-range streaming, a 60fps timeline with hover frame previews, fullscreen overlay HUD, audio gain boost (up to 300%) with mono downmix, and stage zoom/rotate. Press `B` (or `I`/`O` for clip ranges) to save timestamped Markdown bookmarks—automatically written to a portable Markdown file in your project root's `LiResearch Notes/` folder with clickable `#t=` deep links, PNG frame snapshots, and searchable `.srt`/`.vtt` transcripts with one-click quote-to-bookmark.
 
 ## Finding things
 

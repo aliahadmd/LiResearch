@@ -7,7 +7,7 @@ export function Marquee(): ReactNode {
 	const loop = [...marqueeFiles, ...marqueeFiles];
 	return (
 		<section aria-label="Works with the files you already have" className="border-y border-line bg-raised/40 py-6">
-			<p className="sr-only">Opens Markdown, Word, Excel, PowerPoint, PDF, and HTML files.</p>
+			<p className="sr-only">Opens Markdown, Word, Excel, PowerPoint, PDF, HTML, and Video files.</p>
 			<div aria-hidden="true" className="marquee overflow-hidden">
 				<ul className="marquee-track flex w-max gap-3">
 					{loop.map((file, index) => (

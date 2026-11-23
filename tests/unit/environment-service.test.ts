@@ -237,7 +237,7 @@ describe('environment service', () => {
     expect(service.searchProjectFiles('page')).toEqual([])
 
     const preview = await service.inspectProjectScope(project.id)
-    expect(preview.kindCounts).toEqual({ markdown: 1, html: 1, docx: 1, pdf: 1, xlsx: 0, pptx: 0 })
+    expect(preview.kindCounts).toEqual({ markdown: 1, html: 1, docx: 1, pdf: 1, xlsx: 0, pptx: 0, video: 0 })
 
     const directlyOpened = await service.openAbsoluteDocument(join(projectPath, 'page.html'))
     expect((await service.getSnapshot()).files.find((file) => file.id === directlyOpened.id)).toMatchObject({

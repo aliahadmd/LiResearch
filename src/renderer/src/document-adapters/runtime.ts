@@ -15,6 +15,7 @@ export interface BinaryDocumentRuntime {
   extractSpreadsheetCells?(): SpreadsheetSearchCell[] | Promise<SpreadsheetSearchCell[]>
   extractPresentationEntries?(): PresentationSearchEntry[] | Promise<PresentationSearchEntry[]>
   reveal?(match: GlobalSearchMatch, context: BinarySearchRevealContext): boolean | void
+  seekTo?(startSeconds: number, endSeconds?: number): void
   undo?(): void
   redo?(): void
   focus?(): void

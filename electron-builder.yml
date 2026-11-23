@@ -41,6 +41,15 @@ fileAssociations:
     name: PowerPoint Presentation
     description: Microsoft PowerPoint presentation
     role: Editor
+  - ext:
+      - mp4
+      - m4v
+      - webm
+      - mov
+      - mkv
+    name: Video Recording
+    description: Local video file
+    role: Viewer
 mac:
   icon: build/icon.png
   category: public.app-category.productivity

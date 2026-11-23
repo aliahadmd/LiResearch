@@ -505,8 +505,8 @@ export function PptxDocument({ document }: DocumentAdapterProps): React.JSX.Elem
 
   if (document.documentKind !== 'pptx') return <div />
   return (
-    <div className="liresearch-pptx-host relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-surface-elevated">
-      <div className="pptx-mode-bar flex h-[39px] shrink-0 items-center gap-1 border-b border-border bg-surface px-3">
+    <div className="liresearch-pptx-host relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-surface-elevated [container-type:inline-size]">
+      <div className="pptx-mode-bar flex h-[39px] shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-surface px-3">
         <ModeButton active={mode === 'preview'} icon={<Eye size={13} />} onClick={() => setMode('preview')}>
           Preview
         </ModeButton>
@@ -519,7 +519,7 @@ export function PptxDocument({ document }: DocumentAdapterProps): React.JSX.Elem
         >
           Edit
         </ModeButton>
-        <span className="ml-auto text-[10px] text-foreground-muted">
+        <span className="ml-auto hidden truncate text-[11px] text-foreground-muted @[460px]:inline">
           {mode === 'preview'
             ? 'Viewing. Choose Edit to change slides.'
             : 'Editing. Save with ⌘S.'}
@@ -590,7 +590,7 @@ function ModeButton({
     <button
       type="button"
       className={cn(
-        'flex h-7 items-center gap-1.5 rounded-md border-0 bg-transparent px-2.5 text-[11px] font-medium text-foreground-muted hover:bg-surface-hover hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent',
+        'flex h-7 shrink-0 items-center gap-1.5 rounded-md border-0 bg-transparent px-2.5 text-[11px] font-medium text-foreground-muted transition-[transform,background-color,color] duration-[140ms] ease-fluid-out active:scale-[.97] hover:bg-surface-hover hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent',
         active && 'bg-accent-soft text-accent'
       )}
       onClick={onClick}

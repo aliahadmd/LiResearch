@@ -1,8 +1,8 @@
 {
   "name": "liresearch",
-  "version": "0.9.12",
+  "version": "0.9.13",
   "private": true,
-  "description": "A private, offline-first research workspace for Markdown, HTML, DOCX, PDF, XLSX, and PPTX on macOS arm64.",
+  "description": "A private, offline-first research workspace for Markdown, HTML, DOCX, PDF, XLSX, PPTX, and Video on macOS arm64.",
   "main": "./out/main/index.js",
   "author": {
     "name": "Ali Ahad",

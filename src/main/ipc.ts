@@ -21,8 +21,10 @@ import type { WorkspaceService } from '@main/services/workspace'
 import { IPC, type DocumentSnapshot, type OpenFileRequest } from '@shared/contracts'
 import { defaultNameForKind, DOCUMENT_EXTENSIONS, MAX_DROPPED_DOCUMENTS } from '@shared/documents'
 import {
+  captureVideoFrameSchema,
   createEntrySchema,
   createStandaloneDocumentSchema,
+  deleteVideoBookmarkSchema,
   documentContentSchema,
   documentTargetSchema,
   environmentNameSchema,
@@ -36,8 +38,11 @@ import {
   renameEntrySchema,
   saveDocumentSchema,
   saveBinaryDocumentSchema,
+  saveVideoBookmarkSchema,
+  saveVideoPlaybackStateSchema,
   settingsSchema,
-  updateProjectSchema
+  updateProjectSchema,
+  videoNotesQuerySchema
 } from '@shared/schemas'
 
 interface IpcDependencies {
@@ -335,6 +340,30 @@ export function registerIpc({
     await execFileAsync('/usr/bin/open', ['-a', browser.path, filePath])
   })
 
+  handle(IPC.videoGetNotes, async (_event, input) => {
+    const request = parse(videoNotesQuerySchema, input)
+    return workspace.getVideoNotes(request.fileId, request.preferredProjectId)
+  })
+  handle(IPC.videoSaveBookmark, async (_event, input) => (
+    workspace.saveVideoBookmark(parse(saveVideoBookmarkSchema, input))
+  ))
+  handle(IPC.videoDeleteBookmark, async (_event, input) => (
+    workspace.deleteVideoBookmark(parse(deleteVideoBookmarkSchema, input))
+  ))
+  handle(IPC.videoCaptureFrame, async (_event, input) => (
+    workspace.captureVideoFrame(parse(captureVideoFrameSchema, input))
+  ))
+  handle(IPC.videoOpenNotesDocument, async (_event, input) => {
+    const request = parse(videoNotesQuerySchema, input)
+    return workspace.openVideoNotesDocument(request.fileId, request.preferredProjectId)
+  })
+  handle(IPC.videoGetPlaybackState, async (_event, input) => (
+    workspace.getVideoPlaybackState(parse(idSchema, input))
+  ))
+  handle(IPC.videoSavePlaybackState, async (_event, input) => {
+    workspace.saveVideoPlaybackState(parse(saveVideoPlaybackStateSchema, input))
+  })
+
   ipcMain.on(IPC.saveBinaryDocument, (event, input) => {
     const port = event.ports[0]
     if (!port) return
@@ -346,6 +375,9 @@ export function registerIpc({
       if (request.saveAs || request.copy) {
         const currentPath = workspace.getTrackedFilePath(request.fileId)
         const kind = workspace.getTrackedDocumentKind(request.fileId)
+        if (kind === 'video') {
+          throw new DesktopError('INVALID_FILE', 'Video files are read-only; bookmarks are saved to Markdown notes.')
+        }
         const extension = kind
         const result = await showSaveDialog(getWindow(), {
           title: request.copy ? `Save a copy of this ${kind.toUpperCase()}` : `Save ${kind.toUpperCase()} as`,

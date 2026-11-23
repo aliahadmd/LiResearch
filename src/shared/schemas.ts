@@ -1,9 +1,10 @@
 import { z } from 'zod'
 import {
   MAX_DOCUMENT_BYTES,
-  MAX_SEARCH_DOCUMENT_BYTES
+  MAX_SEARCH_DOCUMENT_BYTES,
+  MAX_VIDEO_FRAME_BYTES
 } from './limits'
-import { THEME_PRESETS } from './contracts'
+import { THEME_PRESETS, VIDEO_BOOKMARK_COLORS } from './contracts'
 import {
   READING_COLUMN_WIDTHS,
   READING_FONTS,
@@ -142,11 +143,11 @@ export const environmentStateSchema = z.object({
 })
 
 const projectScopeModeSchema = z.enum(['all', 'selected'])
-const projectDocumentKindSchema = z.enum(['markdown', 'html', 'docx', 'pdf', 'xlsx', 'pptx'])
+const projectDocumentKindSchema = z.enum(['markdown', 'html', 'docx', 'pdf', 'xlsx', 'pptx', 'video'])
 const enabledDocumentKindsSchema = z
   .array(projectDocumentKindSchema)
   .min(1, 'Choose at least one document type.')
-  .max(6)
+  .max(7)
   .refine((kinds) => new Set(kinds).size === kinds.length, 'Document types must be unique.')
 const projectIncludePathsSchema = z.array(relativePathSchema).max(20_000)
 const projectExcludePatternsSchema = z
@@ -216,3 +217,48 @@ export const externalUrlSchema = z
     const protocol = new URL(value).protocol
     return protocol === 'https:' || protocol === 'http:' || protocol === 'mailto:'
   }, 'Only HTTP(S) and mail links can be opened')
+
+const videoBookmarkIdSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/, 'Invalid bookmark identifier')
+
+export const videoNotesQuerySchema = z.object({
+  fileId: idSchema,
+  preferredProjectId: idSchema.optional()
+})
+
+export const saveVideoBookmarkSchema = z.object({
+  fileId: idSchema,
+  preferredProjectId: idSchema.optional(),
+  videoDuration: z.number().finite().nonnegative().max(86_400 * 14).optional(),
+  bookmark: z.object({
+    id: videoBookmarkIdSchema.optional(),
+    startSeconds: z.number().finite().nonnegative().max(86_400 * 14),
+    endSeconds: z.number().finite().nonnegative().max(86_400 * 14).optional(),
+    title: z.string().max(240).refine((value) => !/[\0\r\n]/.test(value), 'Title must be a single line'),
+    body: z.string().max(1_000_000).refine((value) => !value.includes('\0'), 'Note contains an invalid character'),
+    color: z.enum(VIDEO_BOOKMARK_COLORS)
+  }).refine(
+    (bookmark) => bookmark.endSeconds === undefined || bookmark.endSeconds > bookmark.startSeconds,
+    { message: 'End time must be after start time.', path: ['endSeconds'] }
+  )
+})
+
+export const deleteVideoBookmarkSchema = z.object({
+  fileId: idSchema,
+  preferredProjectId: idSchema.optional(),
+  bookmarkId: videoBookmarkIdSchema
+})
+
+export const captureVideoFrameSchema = z.object({
+  fileId: idSchema,
+  preferredProjectId: idSchema.optional(),
+  timestampSeconds: z.number().finite().nonnegative().max(86_400 * 14),
+  pngBase64: z.string()
+    .min(16)
+    .max(Math.ceil((MAX_VIDEO_FRAME_BYTES * 4) / 3) + 128)
+})
+
+export const saveVideoPlaybackStateSchema = z.object({
+  fileId: idSchema,
+  positionSeconds: z.number().finite().nonnegative().max(86_400 * 14),
+  playbackRate: z.number().finite().min(0.25).max(4)
+})

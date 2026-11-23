@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { LoaderCircle, PanelLeftOpen } from 'lucide-react'
+import { LoaderCircle } from 'lucide-react'
 import { toast, Toaster } from 'sonner'
 import type { CloseRequest } from '@shared/contracts'
 import { DOCUMENT_EXTENSION_PATTERN, MAX_DROPPED_DOCUMENTS } from '@shared/documents'
@@ -51,6 +51,16 @@ export default function App(): React.JSX.Element {
   const [closeRequest, setCloseRequest] = useState<CloseRequest | null>(null)
   const [dragOpen, setDragOpen] = useState(false)
   const [tutorialReplayOpen, setTutorialReplayOpen] = useState(false)
+  const [compactSidebarMounted, setCompactSidebarMounted] = useState(false)
+
+  useEffect(() => {
+    if (sidebarOpen) {
+      setCompactSidebarMounted(true)
+      return
+    }
+    const timer = window.setTimeout(() => setCompactSidebarMounted(false), 220)
+    return () => window.clearTimeout(timer)
+  }, [sidebarOpen])
   const sidebarResize = useEdgeResizer({
     side: 'left',
     width: settings.sidebarWidth,
@@ -288,11 +298,17 @@ export default function App(): React.JSX.Element {
         inert={documentTransitioning || tutorialReplayOpen}
         aria-busy={documentTransitioning}
         className={cn(
-          'workspace-grid relative grid min-h-0 min-w-0 grid-cols-[var(--sidebar-width)_minmax(0,1fr)] max-[959px]:grid-cols-[minmax(0,1fr)]',
+          'workspace-grid relative grid min-h-0 min-w-0 grid-cols-[var(--sidebar-width)_minmax(0,1fr)] transition-[grid-template-columns] duration-[220ms] ease-fluid-out max-[959px]:grid-cols-[minmax(0,1fr)]',
           settings.sidebarCollapsed && 'sidebar-collapsed grid-cols-[0_minmax(0,1fr)] max-[959px]:grid-cols-[minmax(0,1fr)]'
         )}
       >
-        <div className="min-h-0 min-w-0 overflow-hidden max-[959px]:hidden"><Sidebar onShowTutorial={() => setTutorialReplayOpen(true)} /></div>
+        <div
+          className="min-h-0 min-w-0 overflow-hidden max-[959px]:hidden"
+          inert={settings.sidebarCollapsed}
+          aria-hidden={settings.sidebarCollapsed}
+        >
+          <Sidebar onShowTutorial={() => setTutorialReplayOpen(true)} />
+        </div>
         <div
           className={cn(
             "sidebar-resizer absolute inset-y-0 left-[calc(var(--sidebar-width)-3px)] z-40 w-[6px] touch-none cursor-col-resize outline-0 after:absolute after:inset-y-0 after:left-0.5 after:w-px after:bg-transparent after:content-[''] hover:after:bg-accent focus-visible:after:bg-accent max-[959px]:hidden",
@@ -313,23 +329,31 @@ export default function App(): React.JSX.Element {
           onPointerCancel={sidebarResize.onPointerEnd}
         />
         <main className="relative grid min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)] bg-surface-elevated">
-          <TabBar />
+          <TabBar sidebarCollapsed={settings.sidebarCollapsed} onOpenSidebar={openSidebar} />
           <DocumentView />
-          <button className={cn(
-            'sidebar-launcher absolute top-[47px] left-[10px] z-[35] hidden h-[33px] w-[33px] place-items-center rounded-[9px] border border-border bg-[color-mix(in_oklab,var(--surface-elevated)_92%,transparent)] p-0 text-foreground-soft shadow-[0_5px_18px_rgb(0_0_0/.09)] backdrop-blur-[12px] transition-[transform,background-color,color] duration-[140ms] ease-fluid-out active:scale-[.97] hover:bg-surface-hover hover:text-foreground max-[959px]:grid',
-            settings.sidebarCollapsed && 'grid'
-          )} onClick={openSidebar} aria-label="Show sidebar" title="Show sidebar">
-            <PanelLeftOpen size={17} />
-          </button>
         </main>
       </div>
 
-      {sidebarOpen && (
-        <div className="compact-sidebar-layer hidden max-[959px]:block" inert={tutorialReplayOpen} role="dialog" aria-modal="true" aria-label="Environment files">
-          <button className="sheet-backdrop fixed inset-0 z-[150] h-full w-full border-0 bg-[rgb(10_10_15/.38)] p-0 opacity-100 transition-opacity duration-[170ms] ease-[ease]" onClick={() => setSidebarOpen(false)} aria-label="Close sidebar" />
-          <div className="sheet-panel fixed inset-y-0 left-0 z-[151] w-[min(88vw,320px)] translate-x-0 transition-transform duration-[210ms] ease-fluid-out"><Sidebar compact onShowTutorial={() => setTutorialReplayOpen(true)} /></div>
+      <div
+        className="compact-sidebar-layer hidden max-[959px]:block"
+        data-open={sidebarOpen ? 'true' : 'false'}
+        inert={!sidebarOpen || tutorialReplayOpen}
+        aria-hidden={!sidebarOpen}
+        role="dialog"
+        aria-modal={sidebarOpen || undefined}
+        aria-label="Environment files"
+      >
+        <button
+          type="button"
+          className="sheet-backdrop fixed inset-0 z-[150] h-full w-full border-0 bg-[rgb(10_10_15/.38)] p-0"
+          onClick={() => setSidebarOpen(false)}
+          aria-label="Close sidebar"
+          tabIndex={sidebarOpen ? 0 : -1}
+        />
+        <div className="sheet-panel fixed inset-y-0 left-0 z-[151] w-[min(88vw,320px)]">
+          {compactSidebarMounted && <Sidebar compact onShowTutorial={() => setTutorialReplayOpen(true)} />}
         </div>
-      )}
+      </div>
 
       <AddProjectsDialog />
       <QuickOpenDialog />
@@ -349,10 +373,10 @@ export default function App(): React.JSX.Element {
           <div className="rounded-xl border border-border bg-[color-mix(in_oklab,var(--surface-elevated)_94%,transparent)] px-7 py-5 text-center shadow-[0_18px_45px_rgb(0_0_0/.16)]">
             <FileImportMark />
             <strong className="mt-2 block text-[15px] text-foreground">Open documents</strong>
-            <span className="mt-1 block text-[11px] text-foreground-soft">
+            <span className="mt-1 block text-[12px] text-foreground-soft">
               Original files stay in place and open in format-specific tabs.
             </span>
-            <small className="mt-2 block text-[9px] text-foreground-muted">Markdown · DOCX · HTML · PDF · XLSX · PPTX</small>
+            <small className="mt-2 block text-[11px] text-foreground-muted">Markdown · DOCX · HTML · PDF · XLSX · PPTX · Video</small>
           </div>
         </div>
       )}

@@ -54,8 +54,8 @@ export function Hero({ artifact }: { artifact: ReleaseArtifact }): ReactNode {
 					className="rise-in mt-6 max-w-2xl text-pretty text-lg leading-relaxed text-ink-soft md:text-xl"
 					style={{ "--delay": "180ms" } as CSSProperties}
 				>
-					LiResearch opens your Markdown, Word, Excel, PowerPoint, PDF, and HTML files right where they live,
-					so you can read, edit, and search them side by side. No account. No cloud. No conversion.
+					LiResearch opens your Markdown, Word, Excel, PowerPoint, PDF, HTML, and Video files right where they live,
+					so you can read, edit, watch, and search them side by side. No account. No cloud. No conversion.
 				</p>
 
 				<div className="rise-in mt-9 flex flex-col items-center gap-3 sm:flex-row" style={{ "--delay": "270ms" } as CSSProperties}>

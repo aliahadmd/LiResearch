@@ -35,12 +35,30 @@ export function useEdgeResizer({
 }: EdgeResizerOptions): EdgeResizerResult {
   const widthRef = useRef(width)
   const resizeRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null)
+  const frameRef = useRef<number | null>(null)
+  const pendingWidthRef = useRef<number | null>(null)
 
   const clamp = (value: number): number => Math.min(max, Math.max(min, Math.round(value)))
-  const preview = (value: number): void => {
+
+  const applyNow = (value: number): void => {
     const next = clamp(value)
     widthRef.current = next
     document.documentElement.style.setProperty(cssVariable, `${next}px`)
+  }
+
+  const schedulePreview = (value: number, target?: HTMLElement): void => {
+    const next = clamp(value)
+    widthRef.current = next
+    pendingWidthRef.current = next
+    if (frameRef.current !== null) return
+    frameRef.current = window.requestAnimationFrame(() => {
+      frameRef.current = null
+      if (pendingWidthRef.current === null) return
+      const widthToApply = pendingWidthRef.current
+      pendingWidthRef.current = null
+      document.documentElement.style.setProperty(cssVariable, `${widthToApply}px`)
+      target?.setAttribute('aria-valuenow', String(widthToApply))
+    })
   }
 
   useEffect(() => {
@@ -48,7 +66,25 @@ export function useEdgeResizer({
     document.documentElement.style.setProperty(cssVariable, active ? `${width}px` : '0px')
   }, [active, cssVariable, width])
 
+  useEffect(() => {
+    return () => {
+      if (frameRef.current !== null) {
+        window.cancelAnimationFrame(frameRef.current)
+        frameRef.current = null
+      }
+      document.body.classList.remove(bodyClass)
+    }
+  }, [bodyClass])
+
   const persist = (): void => {
+    if (frameRef.current !== null) {
+      window.cancelAnimationFrame(frameRef.current)
+      frameRef.current = null
+    }
+    if (pendingWidthRef.current !== null) {
+      applyNow(pendingWidthRef.current)
+      pendingWidthRef.current = null
+    }
     document.body.classList.remove(bodyClass)
     resizeRef.current = null
     if (widthRef.current !== width) onCommit(widthRef.current)
@@ -57,7 +93,7 @@ export function useEdgeResizer({
   return {
     currentWidth: () => widthRef.current,
     reset: () => {
-      preview(defaultWidth)
+      applyNow(defaultWidth)
       onCommit(defaultWidth)
     },
     onPointerDown(event) {
@@ -74,8 +110,7 @@ export function useEdgeResizer({
       const resize = resizeRef.current
       if (!resize || resize.pointerId !== event.pointerId) return
       const delta = event.clientX - resize.startX
-      preview(resize.startWidth + (side === 'left' ? delta : -delta))
-      event.currentTarget.setAttribute('aria-valuenow', String(widthRef.current))
+      schedulePreview(resize.startWidth + (side === 'left' ? delta : -delta), event.currentTarget)
     },
     onPointerEnd(event) {
       if (resizeRef.current?.pointerId !== event.pointerId) return
@@ -92,7 +127,7 @@ export function useEdgeResizer({
       if (event.key === 'End') next = max
       if (next === undefined) return
       event.preventDefault()
-      preview(next)
+      applyNow(next)
       event.currentTarget.setAttribute('aria-valuenow', String(widthRef.current))
       onCommit(widthRef.current)
     }

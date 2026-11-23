@@ -7,6 +7,7 @@ import type {
   AppSettings,
   DocumentKind,
   EnvironmentSummary,
+  VideoPlaybackState,
   WorkspaceTreeNode
 } from '@shared/contracts'
 import { THEME_PRESETS } from '@shared/contracts'
@@ -43,7 +44,7 @@ const PREVIOUS_DATABASE_FILENAMES = ['aladdeen.sqlite', ['fl', 'uid', 'md.sqlite
 // and the coding agent). Keep those migration numbers reserved and migrate the
 // leftover metadata away instead of treating a user's existing profile as a
 // database from an unknown future release.
-const CURRENT_DATABASE_VERSION = 14
+const CURRENT_DATABASE_VERSION = 15
 
 function restorePreviousDatabase(
   destination: string,
@@ -478,6 +479,73 @@ export class AppDatabase {
         PRAGMA user_version = 14;
         COMMIT;
       `)
+    }
+
+    if (row.user_version < 15) {
+      this.db.exec('BEGIN')
+      try {
+        this.db.exec(`
+          CREATE TABLE IF NOT EXISTS video_playback_state (
+            file_id TEXT PRIMARY KEY REFERENCES environment_files(id) ON DELETE CASCADE,
+            position_seconds REAL NOT NULL DEFAULT 0,
+            playback_rate REAL NOT NULL DEFAULT 1,
+            updated_at INTEGER NOT NULL
+          ) STRICT;
+        `)
+        const previousCompleteSet = new Set<DocumentKind>(['markdown', 'html', 'docx', 'pdf', 'xlsx', 'pptx'])
+        const projects = this.db.prepare(
+          'SELECT id, enabled_document_kinds FROM environment_projects'
+        ).all() as Array<{ id: string; enabled_document_kinds: string }>
+        const affectedProjectIds = new Set<string>((this.db.prepare(`
+          SELECT DISTINCT project_id AS id
+          FROM project_index_files
+          WHERE lower(relative_path) LIKE '%.mp4'
+             OR lower(relative_path) LIKE '%.m4v'
+             OR lower(relative_path) LIKE '%.webm'
+             OR lower(relative_path) LIKE '%.mov'
+             OR lower(relative_path) LIKE '%.mkv'
+        `).all() as Array<{ id: string }>).map((project) => project.id))
+        const updateKinds = this.db.prepare(`
+          UPDATE environment_projects
+          SET enabled_document_kinds = ?
+          WHERE id = ?
+        `)
+        for (const project of projects) {
+          const kinds = parseStringArray(project.enabled_document_kinds).filter(isDocumentKind)
+          const isPreviousCompleteSet = kinds.length === previousCompleteSet.size &&
+            kinds.every((kind) => previousCompleteSet.has(kind))
+          if (!isPreviousCompleteSet) continue
+          updateKinds.run(JSON.stringify([...kinds, 'video']), project.id)
+          affectedProjectIds.add(project.id)
+        }
+        this.db.exec(`
+          UPDATE environment_files
+          SET document_kind = 'video'
+          WHERE lower(path) LIKE '%.mp4'
+             OR lower(path) LIKE '%.m4v'
+             OR lower(path) LIKE '%.webm'
+             OR lower(path) LIKE '%.mov'
+             OR lower(path) LIKE '%.mkv';
+          UPDATE project_index_files
+          SET document_kind = 'video'
+          WHERE lower(relative_path) LIKE '%.mp4'
+             OR lower(relative_path) LIKE '%.m4v'
+             OR lower(relative_path) LIKE '%.webm'
+             OR lower(relative_path) LIKE '%.mov'
+             OR lower(relative_path) LIKE '%.mkv';
+        `)
+        const markForReindex = this.db.prepare(`
+          UPDATE environment_projects
+          SET indexed_at = NULL,
+              index_status = CASE WHEN archived = 1 THEN 'paused' ELSE 'indexing' END
+          WHERE id = ?
+        `)
+        for (const projectId of affectedProjectIds) markForReindex.run(projectId)
+        this.db.exec('PRAGMA user_version = 15; COMMIT;')
+      } catch (error) {
+        this.db.exec('ROLLBACK;')
+        throw error
+      }
     }
 
     this.repairLegacyWorkspaceHistory()
@@ -1227,6 +1295,25 @@ export class AppDatabase {
       .prepare(`INSERT INTO window_state (window_id, bounds, maximized, updated_at) VALUES ('main', ?, ?, ?)
         ON CONFLICT(window_id) DO UPDATE SET bounds = excluded.bounds, maximized = excluded.maximized, updated_at = excluded.updated_at`)
       .run(JSON.stringify(bounds), maximized ? 1 : 0, Date.now())
+  }
+
+  getVideoPlaybackState(fileId: string): VideoPlaybackState | null {
+    const row = this.db
+      .prepare('SELECT position_seconds, playback_rate, updated_at FROM video_playback_state WHERE file_id = ?')
+      .get(fileId) as { position_seconds: number; playback_rate: number; updated_at: number } | undefined
+    if (!row) return null
+    return {
+      positionSeconds: row.position_seconds,
+      playbackRate: row.playback_rate,
+      updatedAt: row.updated_at
+    }
+  }
+
+  setVideoPlaybackState(fileId: string, positionSeconds: number, playbackRate: number): void {
+    this.db
+      .prepare(`INSERT INTO video_playback_state (file_id, position_seconds, playback_rate, updated_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(file_id) DO UPDATE SET position_seconds = excluded.position_seconds, playback_rate = excluded.playback_rate, updated_at = excluded.updated_at`)
+      .run(fileId, Math.max(0, positionSeconds), Math.min(4, Math.max(0.25, playbackRate)), Date.now())
   }
 
   close(): void {

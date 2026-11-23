@@ -85,6 +85,7 @@ export const marqueeFiles = [
 	{ name: "Budget 2026.xlsx", color: "#22a565" },
 	{ name: "Conference talk.pptx", color: "#f97316" },
 	{ name: "Methods appendix.pdf", color: "#ef4444" },
+	{ name: "Interview session 04.mp4", color: "#a855f7" },
 	{ name: "Reading list.md", color: "#7c7cf5" },
 ] as const;
 
@@ -118,7 +119,7 @@ export const showcaseSlides = [
 	},
 ] as const;
 
-export type FormatId = "markdown" | "word" | "excel" | "powerpoint" | "pdf" | "html";
+export type FormatId = "markdown" | "word" | "excel" | "powerpoint" | "pdf" | "html" | "video";
 
 export const formats: ReadonlyArray<{
 	id: FormatId;
@@ -175,6 +176,14 @@ export const formats: ReadonlyArray<{
 		color: "#eab308",
 		summary: "Edit the source with a live, safe preview.",
 		abilities: ["Side-by-side preview", "Click to find the source", "Scripts and network off"],
+	},
+	{
+		id: "video",
+		name: "Video",
+		extension: ".mp4",
+		color: "#a855f7",
+		summary: "Play local recordings with timestamped Markdown notes.",
+		abilities: ["Timestamp & clip bookmarks", "Interactive SRT/VTT transcripts", "Frame snapshots & audio boost"],
 	},
 ];
 
@@ -282,7 +291,7 @@ export const privacyStats = [
 	{ value: 0, suffix: "", label: "Accounts to create" },
 	{ value: 0, suffix: "", label: "Files uploaded anywhere" },
 	{ value: 100, suffix: "%", label: "Works offline" },
-	{ value: 6, suffix: "", label: "Formats in one window" },
+	{ value: 7, suffix: "", label: "Formats in one window" },
 ] as const;
 
 export const privacyPoints = [

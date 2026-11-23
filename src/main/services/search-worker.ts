@@ -196,6 +196,7 @@ async function readCandidate(candidate: SearchWorkerCandidate): Promise<Extracte
 }
 
 async function readCandidateContent(candidate: SearchWorkerCandidate): Promise<ExtractedSearchContent | null> {
+  if (candidate.documentKind === 'video') return null
   if (candidate.contentOverride !== undefined) {
     if (candidate.contentOverride.kind === 'spreadsheet') {
       return candidate.documentKind === 'xlsx'

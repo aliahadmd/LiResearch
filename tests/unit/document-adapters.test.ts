@@ -21,7 +21,12 @@ describe('document adapter selection', () => {
     ['proposal.docx', 'docx'],
     ['proof.PDF', 'pdf'],
     ['budget.XLSX', 'xlsx'],
-    ['briefing.PPTX', 'pptx']
+    ['briefing.PPTX', 'pptx'],
+    ['interview.MP4', 'video'],
+    ['lecture.webm', 'video'],
+    ['recording.MOV', 'video'],
+    ['session.mkv', 'video'],
+    ['clip.m4v', 'video']
   ] as const)('selects %s as %s', (name, kind) => {
     expect(documentKindFromName(name)).toBe(kind)
     expect(isSupportedDocumentName(name)).toBe(true)
@@ -52,6 +57,7 @@ describe('document adapter selection', () => {
     expect(DOCUMENT_CAPABILITIES.pdf).toMatchObject({ annotations: true, forms: true, pageTools: true })
     expect(DOCUMENT_CAPABILITIES.xlsx).toMatchObject({ edit: true, search: true, pageTools: false })
     expect(DOCUMENT_CAPABILITIES.pptx).toMatchObject({ edit: true, search: true, undoRedo: true })
+    expect(DOCUMENT_CAPABILITIES.video).toMatchObject({ preview: true, annotations: true, edit: false, save: false })
   })
 })
 

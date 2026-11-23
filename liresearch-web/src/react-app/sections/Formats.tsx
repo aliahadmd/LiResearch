@@ -13,7 +13,7 @@ function trackSpotlight(event: MouseEvent<HTMLElement>): void {
 export function Formats(): ReactNode {
 	return (
 		<section id="formats" className="relative mx-auto w-full max-w-6xl px-5 py-24 md:px-8 md:py-32">
-			<SectionHeading eyebrow="Six formats" title="The right tools for each file.">
+			<SectionHeading eyebrow="Seven formats" title="The right tools for each file.">
 				LiResearch recognizes what you open and gives it a proper workspace. No importing, no converting,
 				no “preview only”.
 			</SectionHeading>

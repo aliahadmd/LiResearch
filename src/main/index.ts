@@ -17,6 +17,7 @@ import {
 import { AppDatabase } from '@main/services/database'
 import { ExportService } from '@main/services/export'
 import { GlobalSearchService } from '@main/services/global-search'
+import { createRangeMediaResponse } from '@main/services/media-stream'
 import { resolveUserDataPolicy } from '@main/services/user-data-policy'
 import { WorkspaceService } from '@main/services/workspace'
 import { hasOpenFileDialog, registerIpc } from '@main/ipc'
@@ -29,6 +30,7 @@ const productionRendererCsp = [
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: liresearch-asset:",
+  "media-src 'self' blob: liresearch-document:",
   "font-src 'self' data: blob: liresearch-asset:",
   "connect-src 'self' liresearch-document: liresearch-asset:",
   "worker-src 'self' blob:",
@@ -320,6 +322,15 @@ function registerDocumentProtocol(service: WorkspaceService): void {
       const sessionId = decodeURIComponent(url.pathname.replace(/^\//, ''))
       if (!sessionId) return new Response('Not found', { status: 404 })
       const document = await service.resolveBinarySession(sessionId)
+      if (document.documentKind === 'video') {
+        return createRangeMediaResponse({
+          filePath: document.path,
+          fileSize: document.size,
+          mimeType: document.mimeType,
+          method: request.method,
+          rangeHeader: request.headers.get('range')
+        })
+      }
       const response = await net.fetch(pathToFileURL(document.path).toString(), {
         headers: request.headers
       })

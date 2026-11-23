@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { basename, dirname, extname, relative, resolve, sep } from 'node:path'
+import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { homedir } from 'node:os'
 import { access, lstat, mkdir, open, readFile, readdir, realpath, rename, stat, writeFile } from 'node:fs/promises'
 import chokidar, { type FSWatcher } from 'chokidar'
@@ -11,9 +11,13 @@ import { addWorksheet, createWorkbook } from '@office-kit/xlsx/workbook'
 import { DesktopError } from '@main/errors'
 import type { AppDatabase, ProjectIndexFileRecord, ProjectRecord, TrackedFileRecord } from './database'
 import type {
+  CaptureVideoFrameRequest,
+  CaptureVideoFrameResult,
+  CreatableDocumentKind,
   CreateEntryRequest,
   BinaryDocumentKind,
   BinaryDocumentSnapshot,
+  DeleteVideoBookmarkRequest,
   DocumentKind,
   DocumentSnapshot,
   DocumentTarget,
@@ -31,9 +35,14 @@ import type {
   RenameEntryResult,
   SaveDocumentRequest,
   SaveBinaryDocumentRequest,
+  SaveVideoBookmarkRequest,
+  SaveVideoPlaybackStateRequest,
   TextDocumentSnapshot,
   TrackedFileSummary,
   UpdateProjectRequest,
+  VideoNotesState,
+  VideoPlaybackState,
+  VideoSubtitleTrack,
   WorkspaceTreeNode
 } from '@shared/contracts'
 import {
@@ -44,15 +53,31 @@ import {
   documentKindFromName,
   isDocumentKind,
   isSupportedDocumentName,
-  isTextDocumentKind
+  isTextDocumentKind,
+  videoMimeTypeFromName
 } from '@shared/documents'
 import { toPosixPath } from '@shared/path'
 import {
   MAX_BINARY_DOCUMENT_BYTES,
   MAX_DOCUMENT_BYTES,
   MAX_PPTX_DOCUMENT_BYTES,
+  MAX_VIDEO_DOCUMENT_BYTES,
+  MAX_VIDEO_FRAME_BYTES,
+  MAX_VIDEO_SUBTITLE_BYTES,
   MAX_XLSX_DOCUMENT_BYTES
 } from '@shared/limits'
+import {
+  VIDEO_NOTES_ASSETS_FOLDER_NAME,
+  VIDEO_NOTES_FOLDER_NAME,
+  buildFrameAssetFilename,
+  computeVideoNoteFilename,
+  convertSrtToWebVtt,
+  deleteVideoBookmarkInMarkdown,
+  extractVideoNotesFrontmatter,
+  formatVideoTimestamp,
+  parseVideoNotesMarkdown,
+  upsertVideoBookmarkInMarkdown
+} from '@shared/video-notes'
 import { decodeMarkdown, encodeMarkdown, sha256 } from './file-format'
 import { isPathInside, resolveExistingPath, resolveNewPath, resolveSyntacticPath } from './path-guard'
 import {
@@ -124,6 +149,7 @@ export class WorkspaceService {
     environmentId: string
     documentKind: BinaryDocumentKind
   }>()
+  private readonly videoNotesDirectories = new Map<string, string>()
 
   constructor(
     private readonly database: AppDatabase,
@@ -146,6 +172,7 @@ export class WorkspaceService {
     await this.stopWatchers()
     this.projectCandidates.clear()
     this.binarySessions.clear()
+    this.videoNotesDirectories.clear()
     this.environmentId = environmentId
     this.database.setActiveEnvironmentId(environmentId)
     await this.refreshMissingFiles()
@@ -159,6 +186,7 @@ export class WorkspaceService {
   async deactivateEnvironment(): Promise<void> {
     await this.stopWatchers()
     this.binarySessions.clear()
+    this.videoNotesDirectories.clear()
     this.environmentId = null
   }
 
@@ -408,7 +436,7 @@ export class WorkspaceService {
     const fileStats = await stat(canonical)
     const documentKind = documentKindFromName(canonical)
     if (!fileStats.isFile() || !documentKind) {
-      throw new DesktopError('INVALID_FILE', 'LiResearch opens Markdown, HTML, DOCX, PDF, XLSX, and PPTX documents.')
+      throw new DesktopError('INVALID_FILE', 'LiResearch opens Markdown, HTML, DOCX, PDF, XLSX, PPTX, and video files.')
     }
     this.assertDocumentSize(fileStats.size, documentKind)
     await this.validateDocumentSignature(canonical, documentKind)
@@ -422,11 +450,23 @@ export class WorkspaceService {
     if (!target || /^[a-z][a-z\d+.-]*:/i.test(target) || target.startsWith('//')) {
       throw new DesktopError('INVALID_PATH', 'That link is not a local document.')
     }
+    const environmentId = this.requireEnvironment()
     const file = this.requireTrackedFile(fileId)
     const project = file.projectId ? this.database.getProject(file.projectId) : null
     const authorityRoot = project?.path ?? dirname(file.path)
     const candidate = resolve(dirname(file.path), target.split('#')[0] ?? '')
-    if (!isPathInside(authorityRoot, candidate)) throw new DesktopError('INVALID_PATH', 'That link points outside the allowed folder.')
+    if (!isPathInside(authorityRoot, candidate)) {
+      const inNotesFolder = basename(dirname(file.path)) === VIDEO_NOTES_FOLDER_NAME
+      if (!inNotesFolder) {
+        throw new DesktopError('INVALID_PATH', 'That link points outside the allowed folder.')
+      }
+      const canonical = await realpath(candidate).catch(() => null)
+      const trackedTarget = canonical ? this.database.findTrackedFile(environmentId, canonical) : null
+      if (!canonical || !trackedTarget || trackedTarget.documentKind !== 'video') {
+        throw new DesktopError('INVALID_PATH', 'That link points outside the allowed folder.')
+      }
+      return this.openAbsoluteDocument(canonical)
+    }
     return this.openAbsoluteDocument(candidate)
   }
 
@@ -555,6 +595,9 @@ export class WorkspaceService {
     if (isTextDocumentKind(tracked.documentKind)) {
       throw new DesktopError('INVALID_FILE', 'Text documents must be saved through their text adapter.')
     }
+    if (tracked.documentKind === 'video') {
+      throw new DesktopError('INVALID_FILE', 'Video files are read-only; bookmarks are saved to Markdown notes.')
+    }
     if (data.byteLength !== request.byteLength) {
       throw new DesktopError('INVALID_FILE', 'The binary document transfer was incomplete.')
     }
@@ -623,7 +666,7 @@ export class WorkspaceService {
   async createEntry(request: CreateEntryRequest): Promise<DocumentSnapshot> {
     const project = this.requireProject(request.projectId)
     const inferredKind = documentKindFromName(request.name)
-    const documentKind: Exclude<DocumentKind, 'pdf'> = request.documentKind
+    const documentKind: CreatableDocumentKind = request.documentKind
       ?? (inferredKind === 'html' || inferredKind === 'docx' || inferredKind === 'markdown' || inferredKind === 'xlsx' || inferredKind === 'pptx'
         ? inferredKind
         : 'markdown')
@@ -642,7 +685,7 @@ export class WorkspaceService {
 
   async createStandaloneFile(
     filePath: string,
-    documentKind: Exclude<DocumentKind, 'pdf'> = 'markdown'
+    documentKind: CreatableDocumentKind = 'markdown'
   ): Promise<DocumentSnapshot> {
     let target = filePath
     if (!documentKindFromName(target)) target += defaultExtensionForKind(documentKind)
@@ -787,6 +830,7 @@ export class WorkspaceService {
     path: string
     mimeType: string
     size: number
+    documentKind: BinaryDocumentKind
   }> {
     const session = this.binarySessions.get(sessionId)
     if (!session || session.environmentId !== this.requireEnvironment()) {
@@ -803,13 +847,16 @@ export class WorkspaceService {
     return {
       path,
       size: fileStats.size,
+      documentKind: session.documentKind,
       mimeType: tracked.documentKind === 'pdf'
         ? 'application/pdf'
         : tracked.documentKind === 'xlsx'
           ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
           : tracked.documentKind === 'pptx'
             ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
-            : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+            : tracked.documentKind === 'video'
+              ? videoMimeTypeFromName(path)
+              : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
     }
   }
 
@@ -839,7 +886,7 @@ export class WorkspaceService {
     const fileStats = await stat(canonical)
     const documentKind = documentKindFromName(canonical)
     if (!fileStats.isFile() || !documentKind) {
-      throw new DesktopError('INVALID_FILE', 'Choose a Markdown, HTML, DOCX, PDF, XLSX, or PPTX document.')
+      throw new DesktopError('INVALID_FILE', 'Choose a Markdown, HTML, DOCX, PDF, XLSX, PPTX, or video file.')
     }
     this.assertDocumentSize(fileStats.size, documentKind)
     await this.validateDocumentSignature(canonical, documentKind)
@@ -859,10 +906,17 @@ export class WorkspaceService {
     if (!target || /^[a-z][a-z\d+.-]*:/i.test(target) || target.startsWith('//')) throw new DesktopError('INVALID_PATH', 'That asset path is not local.')
     const documentPath = await this.resolveTrackedDocumentPath(tracked)
     const project = tracked.projectId ? this.database.getProject(tracked.projectId) : null
-    const authorityRoot = project?.path ?? dirname(documentPath)
+    let authorityRoot = project?.path ?? dirname(documentPath)
+    let baseDirectory = dirname(documentPath)
+    if (tracked.documentKind === 'video') {
+      const cachedDir = this.videoNotesDirectories.get(tracked.id)
+      const notesDirPath = cachedDir ?? (await this.resolveVideoNotesLocation(tracked)).notesDirPath
+      authorityRoot = notesDirPath
+      baseDirectory = notesDirPath
+    }
     // `target` is already a decoded relative file path (see localReferenceToPath),
     // so `?` and `#` here are literal filename characters.
-    const candidate = resolve(dirname(documentPath), target)
+    const candidate = resolve(baseDirectory, target)
     if (!isPathInside(authorityRoot, candidate)) throw new DesktopError('INVALID_PATH', 'That asset points outside the allowed folder.')
     const canonical = await resolveExistingPath(authorityRoot, toPosixPath(relative(authorityRoot, candidate)))
     const mimeType = LOCAL_ASSET_MIME_TYPES[extname(canonical).toLowerCase()]
@@ -872,10 +926,464 @@ export class WorkspaceService {
     return { data: await readFile(canonical), mimeType }
   }
 
+  async getVideoNotes(fileId: string, preferredProjectId?: string): Promise<VideoNotesState> {
+    const tracked = this.requireTrackedFile(fileId)
+    if (tracked.documentKind !== 'video') {
+      throw new DesktopError('INVALID_FILE', 'Video notes are only available for video files.')
+    }
+    const location = await this.resolveVideoNotesLocation(tracked, preferredProjectId)
+    return this.buildVideoNotesState(tracked, location)
+  }
+
+  async saveVideoBookmark(request: SaveVideoBookmarkRequest): Promise<VideoNotesState> {
+    const tracked = this.requireTrackedFile(request.fileId)
+    if (tracked.documentKind !== 'video') {
+      throw new DesktopError('INVALID_FILE', 'Video bookmarks are only available for video files.')
+    }
+    const location = await this.resolveVideoNotesLocation(tracked, request.preferredProjectId)
+    await this.ensureSafeDirectory(location.notesRootPath, location.notesDirPath)
+
+    let existingMarkdown = location.existingMarkdown
+    let lineEnding: 'LF' | 'CRLF' = 'LF'
+    let hasBom = false
+    if (location.exists) {
+      const existingBuffer = await readFile(location.noteFullPath)
+      this.assertDocumentSize(existingBuffer.byteLength, 'markdown')
+      const decoded = decodeMarkdown(existingBuffer)
+      existingMarkdown = decoded.content
+      lineEnding = decoded.lineEnding ?? 'LF'
+      hasBom = decoded.hasBom
+    }
+
+    const bookmarkId = request.bookmark.id ?? `bm_${randomUUID().slice(0, 8)}`
+    const nextMarkdown = upsertVideoBookmarkInMarkdown({
+      existingMarkdown,
+      videoName: basename(location.safeVideoPath),
+      videoProjectRelativePath: location.videoProjectRelativePath,
+      relativeVideoHref: location.relativeVideoHref,
+      videoDuration: request.videoDuration,
+      bookmark: {
+        id: bookmarkId,
+        startSeconds: request.bookmark.startSeconds,
+        ...(request.bookmark.endSeconds !== undefined ? { endSeconds: request.bookmark.endSeconds } : {}),
+        title: request.bookmark.title,
+        body: request.bookmark.body,
+        color: request.bookmark.color
+      }
+    })
+    const nextBuffer = encodeMarkdown(nextMarkdown, lineEnding, hasBom)
+    this.assertDocumentSize(nextBuffer.byteLength, 'markdown')
+
+    await this.writeVideoNotesAtomically(location, nextBuffer)
+    const refreshed = await this.resolveVideoNotesLocation(tracked, request.preferredProjectId)
+    return this.buildVideoNotesState(tracked, refreshed)
+  }
+
+  async deleteVideoBookmark(request: DeleteVideoBookmarkRequest): Promise<VideoNotesState> {
+    const tracked = this.requireTrackedFile(request.fileId)
+    if (tracked.documentKind !== 'video') {
+      throw new DesktopError('INVALID_FILE', 'Video bookmarks are only available for video files.')
+    }
+    const location = await this.resolveVideoNotesLocation(tracked, request.preferredProjectId)
+    if (!location.exists) {
+      return this.buildVideoNotesState(tracked, location)
+    }
+    const existingBuffer = await readFile(location.noteFullPath)
+    this.assertDocumentSize(existingBuffer.byteLength, 'markdown')
+    const decoded = decodeMarkdown(existingBuffer)
+    const nextMarkdown = deleteVideoBookmarkInMarkdown({
+      existingMarkdown: decoded.content,
+      bookmarkId: request.bookmarkId
+    })
+    const nextBuffer = encodeMarkdown(nextMarkdown, decoded.lineEnding, decoded.hasBom)
+    this.assertDocumentSize(nextBuffer.byteLength, 'markdown')
+
+    await this.writeVideoNotesAtomically(location, nextBuffer)
+    const refreshed = await this.resolveVideoNotesLocation(tracked, request.preferredProjectId)
+    return this.buildVideoNotesState(tracked, refreshed)
+  }
+
+  async captureVideoFrame(request: CaptureVideoFrameRequest): Promise<CaptureVideoFrameResult> {
+    const tracked = this.requireTrackedFile(request.fileId)
+    if (tracked.documentKind !== 'video') {
+      throw new DesktopError('INVALID_FILE', 'Frame capture is only available for video files.')
+    }
+    const stripped = request.pngBase64.replace(/^data:image\/png;base64,/i, '').trim()
+    const bytes = Buffer.from(stripped, 'base64')
+    if (bytes.byteLength < 8 || bytes.byteLength > MAX_VIDEO_FRAME_BYTES) {
+      throw new DesktopError('INVALID_FILE', 'Captured video frame is empty or exceeds the 15 MiB limit.')
+    }
+    const pngSignature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+    if (!pngSignature.every((byte, index) => bytes[index] === byte)) {
+      throw new DesktopError('INVALID_FILE', 'Captured video frame is not a valid PNG image.')
+    }
+
+    const location = await this.resolveVideoNotesLocation(tracked, request.preferredProjectId)
+    await this.ensureSafeDirectory(location.notesRootPath, location.notesDirPath)
+    const assetsDir = resolve(location.notesDirPath, VIDEO_NOTES_ASSETS_FOLDER_NAME)
+    await this.ensureSafeDirectory(location.notesDirPath, assetsDir)
+
+    const baseName = buildFrameAssetFilename(basename(location.safeVideoPath), request.timestampSeconds)
+    let filename = baseName
+    let destination = resolve(assetsDir, filename)
+    for (let attempt = 2; attempt < 1_000; attempt += 1) {
+      const existing = await lstat(destination).catch(() => null)
+      if (!existing) break
+      const stem = baseName.replace(/\.png$/i, '')
+      filename = `${stem}-${attempt}.png`
+      destination = resolve(assetsDir, filename)
+    }
+    if (!isPathInside(assetsDir, destination)) {
+      throw new DesktopError('INVALID_PATH', 'Could not resolve a safe frame image path.')
+    }
+    await writeFileAtomic(destination, bytes, { fsync: true })
+    const relativeAssetPath = `${VIDEO_NOTES_ASSETS_FOLDER_NAME}/${filename}`
+    const stampLabel = formatVideoTimestamp(request.timestampSeconds)
+    return {
+      relativeAssetPath,
+      markdownSnippet: `![Frame at ${stampLabel}](${relativeAssetPath})`
+    }
+  }
+
+  async openVideoNotesDocument(fileId: string, preferredProjectId?: string): Promise<DocumentSnapshot> {
+    const tracked = this.requireTrackedFile(fileId)
+    if (tracked.documentKind !== 'video') {
+      throw new DesktopError('INVALID_FILE', 'Video notes are only available for video files.')
+    }
+    const location = await this.resolveVideoNotesLocation(tracked, preferredProjectId)
+    if (!location.exists) {
+      throw new DesktopError('NOT_FOUND', 'Add a bookmark first to create the video notes file.')
+    }
+    return this.openAbsoluteDocument(location.noteFullPath)
+  }
+
+  getVideoPlaybackState(fileId: string): VideoPlaybackState | null {
+    const tracked = this.requireTrackedFile(fileId)
+    if (tracked.documentKind !== 'video') return null
+    return this.database.getVideoPlaybackState(tracked.id)
+  }
+
+  saveVideoPlaybackState(request: SaveVideoPlaybackStateRequest): void {
+    const tracked = this.requireTrackedFile(request.fileId)
+    if (tracked.documentKind !== 'video') return
+    this.database.setVideoPlaybackState(tracked.id, request.positionSeconds, request.playbackRate)
+  }
+
   async close(): Promise<void> {
     this.binarySessions.clear()
+    this.videoNotesDirectories.clear()
     this.packageInspections.clear()
     await this.stopWatchers()
+  }
+
+  private async resolveVideoNotesLocation(
+    tracked: TrackedFileRecord,
+    preferredProjectId?: string
+  ): Promise<{
+    safeVideoPath: string
+    project: ProjectRecord | null
+    notesRootPath: string
+    notesDirPath: string
+    noteFullPath: string
+    noteRelativePath?: string
+    noteDisplayPath: string
+    videoProjectRelativePath: string
+    relativeVideoHref: string
+    exists: boolean
+    existingMarkdown?: string
+  }> {
+    const environmentId = this.requireEnvironment()
+    const safeVideoPath = await this.resolveTrackedDocumentPath(tracked)
+    let project = tracked.projectId ? this.database.getProject(tracked.projectId) ?? null : null
+    if (project && project.environmentId !== environmentId) project = null
+    if (!project && preferredProjectId) {
+      const candidate = this.database.getProject(preferredProjectId)
+      if (candidate && candidate.environmentId === environmentId && !candidate.archived) {
+        project = candidate
+      }
+    }
+    const notesRootPath = project ? await realpath(project.path) : dirname(safeVideoPath)
+    const notesDirPath = resolve(notesRootPath, VIDEO_NOTES_FOLDER_NAME)
+    if (!isPathInside(notesRootPath, notesDirPath)) {
+      throw new DesktopError('INVALID_PATH', 'Could not resolve the LiResearch Notes folder inside the project.')
+    }
+    this.videoNotesDirectories.set(tracked.id, notesDirPath)
+
+    const videoProjectRelativePath = isPathInside(notesRootPath, safeVideoPath)
+      ? toPosixPath(relative(notesRootPath, safeVideoPath))
+      : toPosixPath(relative(notesRootPath, safeVideoPath)) || basename(safeVideoPath)
+    const relativeVideoHref = toPosixPath(relative(notesDirPath, safeVideoPath))
+
+    const occupiedLowercaseNames = new Set<string>()
+    let matchedNotePath: string | null = null
+    let matchedMarkdown: string | undefined
+
+    const dirStats = await lstat(notesDirPath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+    if (dirStats) {
+      if (dirStats.isSymbolicLink() || !dirStats.isDirectory()) {
+        throw new DesktopError('INVALID_PATH', `${VIDEO_NOTES_FOLDER_NAME} must be a regular folder inside the project.`)
+      }
+      const canonicalDir = await realpath(notesDirPath)
+      if (!isPathInside(notesRootPath, canonicalDir)) {
+        throw new DesktopError('INVALID_PATH', `${VIDEO_NOTES_FOLDER_NAME} points outside the project.`)
+      }
+      const entries = await readdir(canonicalDir, { withFileTypes: true })
+      const sortedEntries = [...entries].sort((left, right) => left.name.localeCompare(right.name))
+      for (const entry of sortedEntries) {
+        if (entry.isSymbolicLink() || !entry.isFile()) continue
+        if (documentKindFromName(entry.name) !== 'markdown') continue
+        occupiedLowercaseNames.add(entry.name.toLowerCase())
+        if (matchedNotePath) continue
+        const candidatePath = join(canonicalDir, entry.name)
+        const fileStats = await stat(candidatePath).catch(() => null)
+        if (!fileStats?.isFile() || fileStats.size > MAX_DOCUMENT_BYTES) continue
+        const buffer = await readFile(candidatePath).catch(() => null)
+        if (!buffer) continue
+        let content: string
+        try {
+          content = decodeMarkdown(buffer).content
+        } catch {
+          continue
+        }
+        const { data } = extractVideoNotesFrontmatter(content)
+        if (typeof data.video !== 'string') continue
+        const declared = toPosixPath(data.video.trim())
+        if (declared === videoProjectRelativePath) {
+          matchedNotePath = candidatePath
+          matchedMarkdown = content
+          continue
+        }
+        const resolvedDeclared = await realpath(resolve(notesRootPath, declared)).catch(() => null)
+        if (resolvedDeclared && resolvedDeclared === safeVideoPath) {
+          matchedNotePath = candidatePath
+          matchedMarkdown = content
+        }
+      }
+    }
+
+    const filename = matchedNotePath
+      ? basename(matchedNotePath)
+      : computeVideoNoteFilename(videoProjectRelativePath, occupiedLowercaseNames)
+    const noteFullPath = matchedNotePath ?? join(notesDirPath, filename)
+    const noteRelativePath = project ? toPosixPath(relative(notesRootPath, noteFullPath)) : undefined
+    const noteDisplayPath = project
+      ? `${project.name} / ${VIDEO_NOTES_FOLDER_NAME} / ${filename}`
+      : `${abbreviatePath(notesRootPath)} / ${VIDEO_NOTES_FOLDER_NAME} / ${filename}`
+
+    return {
+      safeVideoPath,
+      project,
+      notesRootPath,
+      notesDirPath,
+      noteFullPath,
+      noteRelativePath,
+      noteDisplayPath,
+      videoProjectRelativePath,
+      relativeVideoHref,
+      exists: Boolean(matchedNotePath),
+      existingMarkdown: matchedMarkdown
+    }
+  }
+
+  private async buildVideoNotesState(
+    tracked: TrackedFileRecord,
+    location: Awaited<ReturnType<WorkspaceService['resolveVideoNotesLocation']>>
+  ): Promise<VideoNotesState> {
+    const environmentId = this.requireEnvironment()
+    const parsed = location.existingMarkdown
+      ? parseVideoNotesMarkdown(location.existingMarkdown)
+      : { bookmarks: [] }
+    const trackedNote = this.database.findTrackedFile(environmentId, location.noteFullPath)
+    const subtitleTracks = await this.readSidecarSubtitles(
+      location.safeVideoPath,
+      location.project?.path ?? dirname(location.safeVideoPath)
+    )
+    const primarySubtitle = subtitleTracks[0]
+    return {
+      videoFileId: tracked.id,
+      projectId: location.project?.id,
+      projectName: location.project?.name,
+      noteRelativePath: location.noteRelativePath,
+      noteFullPath: location.noteFullPath,
+      noteDisplayPath: location.noteDisplayPath,
+      noteFileId: trackedNote?.id,
+      ...(location.existingMarkdown !== undefined ? { noteMarkdown: location.existingMarkdown } : {}),
+      videoLinkPath: location.relativeVideoHref,
+      exists: location.exists,
+      bookmarks: parsed.bookmarks,
+      ...(primarySubtitle
+        ? { subtitleVtt: primarySubtitle.vttContent, subtitleLabel: primarySubtitle.label }
+        : {}),
+      ...(subtitleTracks.length > 0 ? { subtitleTracks } : {})
+    }
+  }
+
+  private async ensureSafeDirectory(authorityRoot: string, targetDir: string): Promise<void> {
+    if (!isPathInside(authorityRoot, targetDir)) {
+      throw new DesktopError('INVALID_PATH', 'The target folder points outside the allowed project directory.')
+    }
+    const existing = await lstat(targetDir).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+    if (existing) {
+      if (existing.isSymbolicLink() || !existing.isDirectory()) {
+        throw new DesktopError('INVALID_PATH', 'Expected a regular directory at the notes location.')
+      }
+      const canonical = await realpath(targetDir)
+      if (!isPathInside(authorityRoot, canonical)) {
+        throw new DesktopError('INVALID_PATH', 'The notes folder points outside the project.')
+      }
+      return
+    }
+    await mkdir(targetDir, { recursive: true })
+    const canonical = await realpath(targetDir)
+    if (!isPathInside(authorityRoot, canonical)) {
+      throw new DesktopError('INVALID_PATH', 'The created notes folder points outside the project.')
+    }
+  }
+
+  private async writeVideoNotesAtomically(
+    location: Awaited<ReturnType<WorkspaceService['resolveVideoNotesLocation']>>,
+    buffer: Buffer
+  ): Promise<void> {
+    if (!isPathInside(location.notesDirPath, location.noteFullPath)) {
+      throw new DesktopError('INVALID_PATH', 'The notes file points outside LiResearch Notes.')
+    }
+    const existingStats = await lstat(location.noteFullPath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+    if (existingStats && (existingStats.isSymbolicLink() || !existingStats.isFile())) {
+      throw new DesktopError('INVALID_PATH', 'The notes destination must be a regular file.')
+    }
+    this.suppressInternalWrite(location.noteFullPath, sha256(buffer))
+    try {
+      await writeFileAtomic(location.noteFullPath, buffer, { fsync: true })
+    } catch (error) {
+      this.suppressedWrites.delete(location.noteFullPath)
+      throw error
+    }
+
+    const environmentId = this.requireEnvironment()
+    const trackedNote = this.database.findTrackedFile(environmentId, location.noteFullPath)
+    if (trackedNote) {
+      this.database.setTrackedFileMissing(trackedNote.id, false)
+    }
+
+    if (location.project) {
+      const currentProject = this.database.getProject(location.project.id) ?? location.project
+      const needsIncludeUpdate = currentProject.scopeMode === 'selected' &&
+        !currentProject.includePaths.some(
+          (included) => included === VIDEO_NOTES_FOLDER_NAME || VIDEO_NOTES_FOLDER_NAME.startsWith(`${included}/`)
+        )
+      const needsMarkdownKind = !currentProject.enabledDocumentKinds.includes('markdown')
+      if (needsIncludeUpdate || needsMarkdownKind) {
+        this.database.updateProject(currentProject.id, {
+          scopeMode: currentProject.scopeMode,
+          includePaths: needsIncludeUpdate
+            ? normalizeScopePaths([...currentProject.includePaths, VIDEO_NOTES_FOLDER_NAME])
+            : currentProject.includePaths,
+          excludePatterns: currentProject.excludePatterns,
+          enabledDocumentKinds: needsMarkdownKind
+            ? normalizeDocumentKinds([...currentProject.enabledDocumentKinds, 'markdown'])
+            : currentProject.enabledDocumentKinds,
+          groupName: currentProject.groupName,
+          pinned: currentProject.pinned,
+          archived: currentProject.archived
+        })
+      }
+      await this.refreshProjectIndexes([currentProject.id])
+    }
+
+    // Notify any open Markdown tab showing this notes file so it refreshes cleanly.
+    if (trackedNote || location.project) {
+      this.onEvent({
+        type: 'changed',
+        projectId: location.project?.id,
+        fileId: trackedNote?.id,
+        relativePath: location.noteRelativePath,
+        isDirectory: false
+      })
+    }
+  }
+
+  private async readSidecarSubtitles(
+    videoPath: string,
+    authorityRoot: string
+  ): Promise<VideoSubtitleTrack[]> {
+    const videoDir = dirname(videoPath)
+    if (!isPathInside(authorityRoot, videoDir)) return []
+    const stem = basename(videoPath, extname(videoPath))
+    const lowerStem = stem.toLowerCase()
+    const entries = await readdir(videoDir, { withFileTypes: true }).catch(() => [])
+    const matched: Array<{
+      name: string
+      format: 'vtt' | 'srt'
+      language?: string
+      priority: number
+    }> = []
+
+    for (const entry of entries) {
+      if (entry.isSymbolicLink() || !entry.isFile()) continue
+      const lowerName = entry.name.toLowerCase()
+      const ext = extname(lowerName)
+      if (ext !== '.vtt' && ext !== '.srt') continue
+      const format = ext === '.vtt' ? 'vtt' : 'srt'
+      const nameWithoutExt = entry.name.slice(0, -ext.length)
+      const lowerWithoutExt = nameWithoutExt.toLowerCase()
+
+      if (lowerWithoutExt === lowerStem) {
+        matched.push({ name: entry.name, format, priority: format === 'vtt' ? 0 : 1 })
+      } else if (lowerWithoutExt.startsWith(`${lowerStem}.`)) {
+        const suffix = nameWithoutExt.slice(stem.length + 1).trim()
+        if (!suffix) continue
+        matched.push({ name: entry.name, format, language: suffix, priority: format === 'vtt' ? 2 : 3 })
+      }
+    }
+
+    matched.sort((left, right) => left.priority - right.priority || left.name.localeCompare(right.name))
+
+    const tracks: VideoSubtitleTrack[] = []
+    for (const candidateItem of matched.slice(0, 12)) {
+      const candidate = resolve(videoDir, candidateItem.name)
+      if (!isPathInside(authorityRoot, candidate)) continue
+      const candidateStats = await lstat(candidate).catch(() => null)
+      if (!candidateStats || candidateStats.isSymbolicLink() || !candidateStats.isFile()) continue
+      if (candidateStats.size === 0 || candidateStats.size > MAX_VIDEO_SUBTITLE_BYTES) continue
+      const canonical = await realpath(candidate).catch(() => null)
+      if (!canonical || !isPathInside(authorityRoot, canonical)) continue
+      const buffer = await readFile(canonical).catch(() => null)
+      if (!buffer) continue
+      try {
+        const decoded = decodeMarkdown(buffer).content
+        let vttContent: string
+        if (candidateItem.format === 'vtt') {
+          if (!/^WEBVTT(?:\s|$)/u.test(decoded.trimStart())) continue
+          vttContent = decoded
+        } else {
+          vttContent = convertSrtToWebVtt(decoded)
+          if (vttContent.trim() === 'WEBVTT') continue
+        }
+        const label = candidateItem.language
+          ? `${candidateItem.language} (${candidateItem.format.toUpperCase()})`
+          : basename(canonical)
+        tracks.push({
+          id: `${candidateItem.format}:${candidateItem.name.toLowerCase()}`,
+          label,
+          ...(candidateItem.language ? { language: candidateItem.language } : {}),
+          format: candidateItem.format,
+          vttContent
+        })
+      } catch {
+        continue
+      }
+    }
+
+    return tracks
   }
 
   private requireEnvironment(): string {
@@ -912,7 +1420,7 @@ export class WorkspaceService {
     const fileStats = await stat(safePath)
     const documentKind = documentKindFromName(safePath)
     if (!fileStats.isFile() || !documentKind) {
-      throw new DesktopError('INVALID_FILE', 'LiResearch opens Markdown, HTML, DOCX, PDF, XLSX, and PPTX documents.')
+      throw new DesktopError('INVALID_FILE', 'LiResearch opens Markdown, HTML, DOCX, PDF, XLSX, PPTX, and video files.')
     }
     this.assertDocumentSize(fileStats.size, documentKind)
     await this.validateDocumentSignature(safePath, documentKind)
@@ -955,7 +1463,9 @@ export class WorkspaceService {
       revision: {
         mtimeMs: fileStats.mtimeMs,
         size: fileStats.size,
-        sha256: await sha256File(safePath)
+        sha256: documentKind === 'video'
+          ? await fingerprintVideoFile(safePath, fileStats.size, fileStats.mtimeMs)
+          : await sha256File(safePath)
       },
       session: {
         id: session,
@@ -1004,17 +1514,21 @@ export class WorkspaceService {
   private assertDocumentSize(size: number, documentKind: DocumentKind): void {
     const limit = isTextDocumentKind(documentKind)
       ? MAX_DOCUMENT_BYTES
-      : documentKind === 'xlsx'
-        ? MAX_XLSX_DOCUMENT_BYTES
-        : documentKind === 'pptx'
-          ? MAX_PPTX_DOCUMENT_BYTES
-          : MAX_BINARY_DOCUMENT_BYTES
+      : documentKind === 'video'
+        ? MAX_VIDEO_DOCUMENT_BYTES
+        : documentKind === 'xlsx'
+          ? MAX_XLSX_DOCUMENT_BYTES
+          : documentKind === 'pptx'
+            ? MAX_PPTX_DOCUMENT_BYTES
+            : MAX_BINARY_DOCUMENT_BYTES
     if (size > limit) {
       const label = isTextDocumentKind(documentKind)
         ? '20 MiB'
-        : documentKind === 'xlsx' || documentKind === 'pptx'
-          ? '128 MiB'
-          : '512 MiB'
+        : documentKind === 'video'
+          ? '50 GiB'
+          : documentKind === 'xlsx' || documentKind === 'pptx'
+            ? '128 MiB'
+            : '512 MiB'
       throw new DesktopError('INVALID_FILE', `This ${documentKind.toUpperCase()} document is larger than LiResearch’s ${label} limit.`)
     }
   }
@@ -1085,6 +1599,27 @@ export class WorkspaceService {
         }
         return
       }
+      if (documentKind === 'video') {
+        const ext = extname(path).toLowerCase()
+        if (ext === '.webm' || ext === '.mkv') {
+          if (
+            bytesRead < 4 ||
+            bytes[0] !== 0x1a ||
+            bytes[1] !== 0x45 ||
+            bytes[2] !== 0xdf ||
+            bytes[3] !== 0xa3
+          ) {
+            throw new DesktopError('INVALID_FILE', 'This file does not contain a valid WebM/Matroska video header.')
+          }
+          return
+        }
+        const boxType = bytesRead >= 8 ? bytes.subarray(4, 8).toString('latin1') : ''
+        const validIsoBoxes = new Set(['ftyp', 'moov', 'mdat', 'free', 'skip', 'wide', 'pnot'])
+        if (bytesRead < 12 || !validIsoBoxes.has(boxType)) {
+          throw new DesktopError('INVALID_FILE', 'This file does not contain a valid MP4/QuickTime video signature.')
+        }
+        return
+      }
       try {
         const fileStats = await handle.stat()
         this.assertDocumentSize(fileStats.size, documentKind)
@@ -1131,6 +1666,9 @@ export class WorkspaceService {
     data: Uint8Array,
     documentKind: BinaryDocumentKind
   ): void {
+    if (documentKind === 'video') {
+      throw new DesktopError('INVALID_FILE', 'Video files cannot be overwritten through binary document saving.')
+    }
     if (documentKind === 'pdf') {
       const header = new TextDecoder('latin1').decode(data.subarray(0, 1024))
       if (!header.includes('%PDF-')) {
@@ -1175,7 +1713,7 @@ export class WorkspaceService {
 
   private async writeNewDocument(
     target: string,
-    documentKind: Exclude<DocumentKind, 'pdf'>
+    documentKind: CreatableDocumentKind
   ): Promise<void> {
     const title = basename(target, extname(target))
     if (documentKind === 'markdown') {
@@ -1597,7 +2135,15 @@ function filterIndexedFiles(
 }
 
 function countDocumentKinds(files: readonly ProjectIndexFileRecord[]): Record<DocumentKind, number> {
-  const counts: Record<DocumentKind, number> = { markdown: 0, html: 0, docx: 0, pdf: 0, xlsx: 0, pptx: 0 }
+  const counts: Record<DocumentKind, number> = {
+    markdown: 0,
+    html: 0,
+    docx: 0,
+    pdf: 0,
+    xlsx: 0,
+    pptx: 0,
+    video: 0
+  }
   for (const file of files) counts[file.documentKind] += 1
   return counts
 }
@@ -1676,6 +2222,28 @@ async function sha256File(path: string): Promise<string> {
   const hash = createHash('sha256')
   const stream = createReadStream(path)
   for await (const chunk of stream) hash.update(chunk as Buffer)
+  return hash.digest('hex')
+}
+
+async function fingerprintVideoFile(path: string, size: number, mtimeMs: number): Promise<string> {
+  const hash = createHash('sha256')
+  hash.update(`video:${size}:${Math.trunc(mtimeMs)}:`)
+  const sampleLength = Math.min(size, 65_536)
+  if (sampleLength > 0) {
+    const handle = await open(path, 'r')
+    try {
+      const head = Buffer.alloc(sampleLength)
+      const headRead = await handle.read(head, 0, sampleLength, 0)
+      hash.update(head.subarray(0, headRead.bytesRead))
+      if (size > sampleLength) {
+        const tail = Buffer.alloc(sampleLength)
+        const tailRead = await handle.read(tail, 0, sampleLength, Math.max(0, size - sampleLength))
+        hash.update(tail.subarray(0, tailRead.bytesRead))
+      }
+    } finally {
+      await handle.close()
+    }
+  }
   return hash.digest('hex')
 }
 

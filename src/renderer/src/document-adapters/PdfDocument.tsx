@@ -456,9 +456,9 @@ export function PdfDocument({ document }: DocumentAdapterProps): React.JSX.Eleme
                 }}
                 autoFocus
                 placeholder="Find…"
-                className="w-28 border-0 bg-transparent text-[10px] text-foreground outline-none placeholder:text-foreground-subtle"
+                className="w-28 border-0 bg-transparent text-[11px] text-foreground outline-none placeholder:text-foreground-muted"
               />
-              <span className="text-[9px] tabular-nums text-foreground-subtle">
+              <span className="text-[10px] tabular-nums text-foreground-muted">
                 {findCount.current}/{findCount.total}
               </span>
             </label>
@@ -497,7 +497,7 @@ export function PdfDocument({ document }: DocumentAdapterProps): React.JSX.Eleme
               </button>
             </div>
             {outline.length === 0 ? (
-              <p className="px-2 pb-2 text-[10px] text-foreground-subtle">This PDF has no outline.</p>
+              <p className="px-2 pb-2 text-[11px] text-foreground-muted">This PDF has no outline.</p>
             ) : outline.map((item, index) => (
               <button
                 type="button"
@@ -719,7 +719,7 @@ function ToolButton({
     <button
       type="button"
       className={cn(
-        'grid h-7 w-7 shrink-0 place-items-center rounded-md border-0 bg-transparent text-foreground-muted hover:bg-surface-hover hover:text-foreground',
+        'grid h-7 w-7 shrink-0 place-items-center rounded-md border-0 bg-transparent text-foreground-muted transition-[transform,background-color,color] duration-[140ms] ease-fluid-out active:scale-[.97] hover:bg-surface-hover hover:text-foreground',
         active && 'bg-accent-soft text-accent'
       )}
       onClick={onClick}
@@ -747,7 +747,7 @@ function ModeButton({
     <button
       type="button"
       className={cn(
-        'flex h-7 shrink-0 items-center gap-1.5 rounded-md border-0 bg-transparent px-2 text-[10px] font-semibold text-foreground-muted hover:bg-surface-hover hover:text-foreground',
+        'flex h-7 shrink-0 items-center gap-1.5 rounded-md border-0 bg-transparent px-2 text-[11px] font-semibold text-foreground-muted transition-[transform,background-color,color] duration-[140ms] ease-fluid-out active:scale-[.97] hover:bg-surface-hover hover:text-foreground',
         active && 'bg-accent-soft text-accent'
       )}
       onClick={onClick}

@@ -62,16 +62,16 @@ export const tooltipContentClasses =
 export const tooltipArrowClasses = 'tooltip-arrow fill-[#25252b]'
 
 export const tabBarClasses =
-  'tabbar flex h-[37px] min-w-0 overflow-x-auto overflow-y-hidden border-b border-border bg-surface [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+  'tabbar flex h-[37px] min-w-0 overflow-x-auto overflow-y-hidden bg-surface [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
 
 export const tabNameClasses =
   'tab-name overflow-hidden text-left text-ellipsis whitespace-nowrap'
 
 export function documentTabClasses(active: boolean): string {
   return cn(
-    'document-tab group inline-grid h-[37px] min-w-[104px] max-w-[220px] flex-[0_1_190px] cursor-default grid-cols-[15px_minmax(52px,1fr)_10px_18px] items-center gap-[6px] rounded-none border-0 border-r border-border bg-transparent py-0 pr-[7px] pl-[10px] text-[11px] text-foreground-muted hover:bg-surface-hover hover:text-foreground',
+    'document-tab group inline-grid h-[37px] min-w-[108px] max-w-[220px] flex-[0_1_190px] cursor-default grid-cols-[15px_minmax(52px,1fr)_10px_18px] items-center gap-[6px] rounded-none border-0 border-r border-border bg-transparent py-0 pr-[7px] pl-[10px] text-[12px] text-foreground-muted transition-colors duration-[120ms] hover:bg-surface-hover hover:text-foreground',
     active &&
-      "relative bg-surface-elevated text-foreground after:absolute after:right-0 after:-bottom-px after:left-0 after:h-0.5 after:bg-accent after:content-['']"
+      "relative bg-surface-elevated font-medium text-foreground after:absolute after:right-0 after:bottom-0 after:left-0 after:h-0.5 after:bg-accent after:content-['']"
   )
 }
 
@@ -84,13 +84,13 @@ export function tabStateClasses(status: string): string {
 
 export function tabCloseClasses(active: boolean): string {
   return cn(
-    'tab-close grid h-[18px] w-[18px] place-items-center rounded opacity-[.15] text-foreground-soft group-hover:opacity-75 group-focus-within:opacity-75 hover:bg-border-strong',
+    'tab-close grid h-[18px] w-[18px] place-items-center rounded opacity-0 text-foreground-soft transition-[opacity,background-color,color,transform] duration-[120ms] group-hover:opacity-75 group-focus-within:opacity-75 active:scale-[.94] hover:bg-border-strong hover:text-foreground hover:!opacity-100',
     active && 'opacity-75'
   )
 }
 
 export const documentActionsClasses =
-  'document-actions absolute top-[10px] right-3 z-30 flex items-center gap-[3px] rounded-[10px] border border-[color-mix(in_oklab,var(--border)_90%,transparent)] bg-[color-mix(in_oklab,var(--surface-elevated)_90%,transparent)] p-[3px] shadow-[0_6px_22px_rgb(0_0_0/.1),inset_0_1px_0_rgb(255_255_255/.05)] backdrop-blur-[14px] [.document-workspace:has(.compact-pane-switch)_&]:max-[959px]:top-[45px]'
+  'document-actions absolute top-[10px] right-3 z-30 flex items-center gap-[3px] rounded-[10px] border border-[color-mix(in_oklab,var(--border)_90%,transparent)] bg-[color-mix(in_oklab,var(--surface-elevated)_90%,transparent)] p-[3px] shadow-[0_6px_22px_rgb(0_0_0/.1),inset_0_1px_0_rgb(255_255_255/.05)] backdrop-blur-[14px] [.document-workspace:has(.compact-pane-switch)_&]:top-[45px]'
 
 export function documentActionButtonClasses(active = false): string {
   return cn(

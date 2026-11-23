@@ -19,6 +19,7 @@ import {
   X
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { useContainerSize } from '@renderer/hooks/use-container-size'
 import { useEffectiveDarkMode } from '@renderer/hooks/use-effective-dark-mode'
 import { useMediaQuery } from '@renderer/hooks/use-media-query'
 import { COMPACT_WORKSPACE_QUERY } from '@renderer/lib/breakpoints'
@@ -35,14 +36,18 @@ export function HtmlDocument({ document }: DocumentAdapterProps): React.JSX.Elem
   const consumeEditorReveal = useAppStore((state) => state.consumeEditorReveal)
   const saveDocument = useAppStore((state) => state.saveDocument)
   const saveDocumentAs = useAppStore((state) => state.saveDocumentAs)
-  const compact = useMediaQuery(COMPACT_WORKSPACE_QUERY)
+  const viewportCompact = useMediaQuery(COMPACT_WORKSPACE_QUERY)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const { width: containerWidth } = useContainerSize(rootRef)
+  const compact = containerWidth > 0 ? containerWidth < 720 : viewportCompact
   const dark = useEffectiveDarkMode()
   const htmlContent = document.documentKind === 'html' ? document.content : ''
   // Open on the rendered page; source and split views are one click away.
   const [mode, setMode] = useState<HtmlMode>('preview')
   const [limitsDismissed, setLimitsDismissed] = useState(false)
-  const modeRef = useRef(mode)
-  modeRef.current = mode
+  const effectiveMode: HtmlMode = compact && mode === 'split' ? 'preview' : mode
+  const modeRef = useRef(effectiveMode)
+  modeRef.current = effectiveMode
   const [editorGeneration, setEditorGeneration] = useState(0)
   const [previewSource, setPreviewSource] = useState(htmlContent)
   const iframe = useRef<HTMLIFrameElement>(null)
@@ -160,16 +165,16 @@ export function HtmlDocument({ document }: DocumentAdapterProps): React.JSX.Elem
   )
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col">
-      <div className="flex h-[39px] shrink-0 items-center gap-1 border-b border-border bg-surface px-3">
-        <ModeButton active={mode === 'source'} icon={<Code2 size={13} />} onClick={() => setMode('source')}>Source</ModeButton>
-        <ModeButton active={mode === 'preview'} icon={<Eye size={13} />} onClick={() => setMode('preview')}>Preview</ModeButton>
+    <div ref={rootRef} className="relative flex h-full min-h-0 min-w-0 flex-col [container-type:inline-size]">
+      <div className="flex h-[39px] shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-surface px-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <ModeButton active={effectiveMode === 'source'} icon={<Code2 size={13} />} onClick={() => setMode('source')}>Source</ModeButton>
+        <ModeButton active={effectiveMode === 'preview'} icon={<Eye size={13} />} onClick={() => setMode('preview')}>Preview</ModeButton>
         {!compact && (
-          <ModeButton active={mode === 'split'} icon={<Columns2 size={13} />} onClick={() => setMode('split')}>Split</ModeButton>
+          <ModeButton active={effectiveMode === 'split'} icon={<Columns2 size={13} />} onClick={() => setMode('split')}>Split</ModeButton>
         )}
         <button
           type="button"
-          className="ml-1 grid h-7 w-7 shrink-0 place-items-center rounded-md border-0 bg-transparent text-foreground-muted hover:bg-surface-hover hover:text-foreground"
+          className="ml-1 grid h-7 w-7 shrink-0 place-items-center rounded-md border-0 bg-transparent text-foreground-muted transition-[transform,background-color,color] duration-[140ms] ease-fluid-out active:scale-[.97] hover:bg-surface-hover hover:text-foreground"
           onClick={() => void saveDocument(document.id)}
           aria-label="Save HTML"
           title="Save HTML"
@@ -178,7 +183,7 @@ export function HtmlDocument({ document }: DocumentAdapterProps): React.JSX.Elem
         </button>
         <button
           type="button"
-          className="grid h-7 w-7 shrink-0 place-items-center rounded-md border-0 bg-transparent text-foreground-muted hover:bg-surface-hover hover:text-foreground"
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-md border-0 bg-transparent text-foreground-muted transition-[transform,background-color,color] duration-[140ms] ease-fluid-out active:scale-[.97] hover:bg-surface-hover hover:text-foreground"
           onClick={() => void saveDocumentAs(document.id)}
           aria-label="Save HTML as"
           title="Save As…"
@@ -187,7 +192,7 @@ export function HtmlDocument({ document }: DocumentAdapterProps): React.JSX.Elem
         </button>
         <button
           type="button"
-          className="grid h-7 w-7 shrink-0 place-items-center rounded-md border-0 bg-transparent text-foreground-muted hover:bg-surface-hover hover:text-foreground"
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-md border-0 bg-transparent text-foreground-muted transition-[transform,background-color,color] duration-[140ms] ease-fluid-out active:scale-[.97] hover:bg-surface-hover hover:text-foreground"
           onClick={() => void openInBrowser()}
           aria-label="Open in browser"
           title="Open in Browser"
@@ -195,13 +200,15 @@ export function HtmlDocument({ document }: DocumentAdapterProps): React.JSX.Elem
           <ExternalLink size={14} />
         </button>
         <span
-          className="ml-auto flex items-center gap-1.5 text-[10px] text-foreground-muted"
+          className="ml-auto flex shrink-0 items-center gap-1.5 text-[11px] text-foreground-muted"
           title={diagnostics.length > 0
             ? `${diagnostics.length} HTML parse issue${diagnostics.length === 1 ? '' : 's'}; the browser repaired the preview.`
             : 'Scripts, forms, remote resources, and navigation are disabled'}
         >
           {diagnostics.length > 0 ? <AlertTriangle size={13} /> : <ShieldCheck size={13} />}
-          {diagnostics.length > 0 ? `${diagnostics.length} issue${diagnostics.length === 1 ? '' : 's'}` : 'Valid · Isolated'}
+          <span className="hidden @[480px]:inline">
+            {diagnostics.length > 0 ? `${diagnostics.length} issue${diagnostics.length === 1 ? '' : 's'}` : 'Valid · Isolated'}
+          </span>
         </span>
       </div>
       {showLimits && (
@@ -214,9 +221,7 @@ export function HtmlDocument({ document }: DocumentAdapterProps): React.JSX.Elem
           <button
             type="button"
             onClick={() => void openInBrowser()}
-            className="shrink-0 rounded-md bg-accent px-2.5 py-1 text-[11px] font-semibold hover:opacity-90"
-            // Set inline: the global `button { color: inherit }` rule outranks utilities.
-            style={{ color: 'var(--accent-contrast)' }}
+            className="shrink-0 rounded-md bg-accent px-2.5 py-1 text-[11px] font-semibold text-accent-contrast transition-[transform,opacity] duration-[140ms] ease-fluid-out active:scale-[.97] hover:opacity-90"
           >
             Open in Browser
           </button>
@@ -231,7 +236,7 @@ export function HtmlDocument({ document }: DocumentAdapterProps): React.JSX.Elem
         </div>
       )}
       <div className="min-h-0 flex-1">
-        {mode === 'source' ? sourcePane : mode === 'preview' ? previewPane : (
+        {effectiveMode === 'source' ? sourcePane : effectiveMode === 'preview' ? previewPane : (
           <PanelGroup direction="horizontal" autoSaveId="liresearch-html-split">
             <Panel defaultSize={48} minSize={28}>{sourcePane}</Panel>
             <PanelResizeHandle className="w-px bg-border data-[resize-handle-active]:bg-accent" />
@@ -258,7 +263,7 @@ function ModeButton({
     <button
       type="button"
       className={cn(
-        'flex h-7 items-center gap-1.5 rounded-md border-0 bg-transparent px-2.5 text-[11px] font-medium text-foreground-muted hover:bg-surface-hover hover:text-foreground',
+        'flex h-7 shrink-0 items-center gap-1.5 rounded-md border-0 bg-transparent px-2.5 text-[11px] font-medium text-foreground-muted transition-[transform,background-color,color] duration-[140ms] ease-fluid-out active:scale-[.97] hover:bg-surface-hover hover:text-foreground',
         active && 'bg-accent-soft text-accent'
       )}
       onClick={onClick}

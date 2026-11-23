@@ -30,7 +30,7 @@ export function ProjectDocumentTypes({
       <p className="mt-1 text-[11px] leading-[1.45] text-foreground-muted">
         Choose which formats LiResearch discovers in this project.
       </p>
-      <div className="mt-2.5 grid grid-cols-1 gap-2 min-[400px]:grid-cols-2 min-[720px]:grid-cols-4">
+      <div className="mt-2.5 grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-2">
         {PROJECT_DOCUMENT_TYPE_OPTIONS.map((option) => {
           const checked = enabled.has(option.kind)
           const count = counts[option.kind]

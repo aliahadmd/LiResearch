@@ -1,5 +1,5 @@
 import { Component, Suspense, useDeferredValue, useMemo, type ErrorInfo, type ReactNode } from 'react'
-import { AlertCircle, CheckCircle2, CloudOff, LoaderCircle, Save } from 'lucide-react'
+import { AlertCircle, CheckCircle2, CloudOff, Film, LoaderCircle, Save } from 'lucide-react'
 import { DocumentAdapterRegistry } from '@renderer/document-adapters/registry'
 import { cn } from '@renderer/lib/cn'
 import { useAppStore } from '@renderer/store/app-store'
@@ -33,8 +33,13 @@ export function DocumentView(): React.JSX.Element {
         </DocumentAdapterBoundary>
       </div>
 
-      <footer className="flex min-w-0 select-none items-center justify-between border-t border-border bg-surface px-[10px] text-[9px] text-foreground-muted">
-        <SaveStatus status={document.status} error={document.error} onSave={() => void saveDocument(document.id)} />
+      <footer className="flex min-w-0 select-none items-center justify-between border-t border-border bg-surface px-[10px] text-[11px] text-foreground-muted">
+        <SaveStatus
+          status={document.status}
+          error={document.error}
+          readOnlyVideo={document.documentKind === 'video'}
+          onSave={() => void saveDocument(document.id)}
+        />
         <DocumentFacts document={document} />
       </footer>
     </section>
@@ -89,6 +94,8 @@ function AdapterLoading({ document }: { document: OpenDocument }): React.JSX.Ele
         ? 'spreadsheet editor'
       : document.documentKind === 'pptx'
         ? 'presentation editor'
+      : document.documentKind === 'video'
+        ? 'video player'
       : document.documentKind === 'html'
         ? 'HTML editor'
         : 'Markdown editor'
@@ -115,7 +122,9 @@ function DocumentFacts({ document }: { document: OpenDocument }): React.JSX.Elem
           ? 'Excel workbook'
           : document.documentKind === 'pptx'
             ? 'PowerPoint presentation'
-            : 'PDF document'}</span>
+            : document.documentKind === 'video'
+              ? 'Video file'
+              : 'PDF document'}</span>
       <span className="max-[700px]:hidden">{formatBytes(document.session.byteLength)}</span>
       <span>{document.documentKind.toUpperCase()}</span>
     </div>
@@ -140,10 +149,28 @@ function TextDocumentFacts({ document }: { document: TextOpenDocument }): React.
 function formatBytes(value: number): string {
   if (value < 1024) return `${value} B`
   if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
-  return `${(value / (1024 * 1024)).toFixed(1)} MB`
+  if (value < 1024 * 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`
+  return `${(value / (1024 * 1024 * 1024)).toFixed(2)} GB`
 }
 
-function SaveStatus({ status, error, onSave }: { status: string; error?: string; onSave(): void }): React.JSX.Element {
+function SaveStatus({
+  status,
+  error,
+  readOnlyVideo,
+  onSave
+}: {
+  status: string
+  error?: string
+  readOnlyVideo?: boolean
+  onSave(): void
+}): React.JSX.Element {
+  if (readOnlyVideo) {
+    return (
+      <span className="flex shrink-0 items-center gap-[5px] text-foreground-muted">
+        <Film size={13} /> Local video · Notes auto-saved in Markdown
+      </span>
+    )
+  }
   const classes = cn(
     'flex shrink-0 items-center gap-[5px]',
     status === 'saved' && 'text-success',
