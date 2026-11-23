@@ -21,7 +21,7 @@ describe('application metadata database', () => {
     const migrated = new DatabaseSync(join(directory, 'liresearch.sqlite'))
     expect(
       (migrated.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
-    ).toBe(15)
+    ).toBe(16)
     migrated.close()
 
     expect(database.getSettings()).toEqual({
@@ -265,7 +265,7 @@ describe('application metadata database', () => {
     migratedDb.close()
 
     const verified = new DatabaseSync(join(userDataDirectory, 'liresearch.sqlite'))
-    expect((verified.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(15)
+    expect((verified.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(16)
     verified.close()
   })
 
@@ -359,7 +359,7 @@ describe('application metadata database', () => {
     const verified = new DatabaseSync(join(directory, 'liresearch.sqlite'))
     expect(
       (verified.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
-    ).toBe(15)
+    ).toBe(16)
     for (const table of ['environment_note_locations', 'research_notes', 'research_note_links']) {
       expect(verified.prepare(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?"
@@ -541,6 +541,113 @@ describe('application metadata database', () => {
       playbackRate: 1.5
     })
     migrated.close()
+  })
+
+  it('orders sidebar directories and files in natural numeric Finder order across pages and backfills v15 databases', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'liresearch-db-natural-'))
+    created.push(directory)
+    const database = new AppDatabase(directory)
+    const environment = database.createEnvironment('Courses')
+    const project = database.addProject(environment.id, '/math', 'Math')
+
+    const folderFiles = [
+      '02. Numbers/12. Absolute value.pdf',
+      '02. Numbers/1. Introduction to numbers.mp4',
+      '02. Numbers/10. Opposite of a number.mp4',
+      '02. Numbers/2. Absolute value.pdf',
+      '02. Numbers/2. Absolute value of an expression.pdf',
+      '02. Numbers/11.3 Opposite of a number.html',
+      '02. Numbers/5.1 Number sets.html',
+      '02. Numbers/5. Number sets.html',
+      '02. Numbers/9. Opposite of a number.html',
+      '10. Geometry/1. Lines.md',
+      '2. Fractions/1. Basics.md',
+      '1. Intro/1. Welcome.md'
+    ]
+    database.replaceProjectIndex(project.id, folderFiles.map((relativePath, idx) => {
+      const parts = relativePath.split('/')
+      return {
+        projectId: project.id,
+        relativePath,
+        parentPath: parts.slice(0, -1).join('/'),
+        name: parts[parts.length - 1]!,
+        documentKind: 'markdown',
+        mtimeMs: idx,
+        size: 10
+      }
+    }))
+
+    // Root folders sort naturally: 1. Intro, 2. Fractions, 02. Numbers (same numeric 2, 'Fractions' < 'Numbers'), 10. Geometry
+    const rootDirs = database.listProjectChildren(project.id, '', 0, 10)
+    expect(rootDirs.entries.map((entry) => entry.name)).toEqual([
+      '1. Intro',
+      '2. Fractions',
+      '02. Numbers',
+      '10. Geometry'
+    ])
+
+    // Nested files sort naturally across SQL pagination boundaries (page size 3)
+    const collected: string[] = []
+    for (let cursor = 0; cursor < 9; cursor += 3) {
+      const page = database.listProjectChildren(project.id, '02. Numbers', cursor, 3)
+      collected.push(...page.entries.map((entry) => entry.name))
+    }
+    expect(collected).toEqual([
+      '1. Introduction to numbers.mp4',
+      '2. Absolute value of an expression.pdf',
+      '2. Absolute value.pdf',
+      '5. Number sets.html',
+      '5.1 Number sets.html',
+      '9. Opposite of a number.html',
+      '10. Opposite of a number.mp4',
+      '11.3 Opposite of a number.html',
+      '12. Absolute value.pdf'
+    ])
+
+    // Incremental upsert also writes sort_key so new files slot into natural order immediately
+    database.upsertProjectIndexFile(project.id, {
+      projectId: project.id,
+      relativePath: '02. Numbers/3. Number sets.html',
+      parentPath: '02. Numbers',
+      name: '3. Number sets.html',
+      documentKind: 'html',
+      mtimeMs: 99,
+      size: 12
+    })
+    const afterUpsert = database.listProjectChildren(project.id, '02. Numbers', 0, 20)
+    expect(afterUpsert.entries.slice(0, 5).map((entry) => entry.name)).toEqual([
+      '1. Introduction to numbers.mp4',
+      '2. Absolute value of an expression.pdf',
+      '2. Absolute value.pdf',
+      '3. Number sets.html',
+      '5. Number sets.html'
+    ])
+    database.close()
+
+    // Simulate a v15 database whose sort_key values were empty before upgrade to v16
+    const raw = new DatabaseSync(join(directory, 'liresearch.sqlite'))
+    raw.exec(`
+      UPDATE project_index_directories SET sort_key = '';
+      UPDATE project_index_files SET sort_key = '';
+      PRAGMA user_version = 15;
+    `)
+    raw.close()
+
+    const upgraded = new AppDatabase(directory)
+    const afterUpgrade = upgraded.listProjectChildren(project.id, '02. Numbers', 0, 20)
+    expect(afterUpgrade.entries.map((entry) => entry.name)).toEqual([
+      '1. Introduction to numbers.mp4',
+      '2. Absolute value of an expression.pdf',
+      '2. Absolute value.pdf',
+      '3. Number sets.html',
+      '5. Number sets.html',
+      '5.1 Number sets.html',
+      '9. Opposite of a number.html',
+      '10. Opposite of a number.mp4',
+      '11.3 Opposite of a number.html',
+      '12. Absolute value.pdf'
+    ])
+    upgraded.close()
   })
 
   it('refuses a database created by a newer schema without downgrading it', async () => {

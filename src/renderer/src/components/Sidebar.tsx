@@ -46,6 +46,7 @@ import type {
 } from '@shared/contracts'
 import { cn } from '@renderer/lib/cn'
 import { markdownDisplayName, trackedFileDisplayLocation } from '@renderer/lib/display'
+import { compareNatural } from '@shared/natural-sort'
 import {
   buttonClasses,
   dialogActionsClasses,
@@ -236,15 +237,15 @@ export function Sidebar({ compact = false, onShowTutorial }: SidebarProps): Reac
       groups.set(group, projects)
     }
     return [...groups.entries()]
-      .sort(([left], [right]) => left.localeCompare(right, undefined, { sensitivity: 'base' }))
+      .sort(([left], [right]) => compareNatural(left, right))
       .map(([name, projects]) => ({
         name,
-        projects: projects.sort((left, right) => Number(right.pinned) - Number(left.pinned) || left.name.localeCompare(right.name))
+        projects: projects.sort((left, right) => Number(right.pinned) - Number(left.pinned) || compareNatural(left.name, right.name))
       }))
   }, [environment, query])
 
   const archivedProjects = useMemo(
-    () => environment?.projects.filter((project) => project.archived).sort((left, right) => left.name.localeCompare(right.name)) ?? [],
+    () => environment?.projects.filter((project) => project.archived).sort((left, right) => compareNatural(left.name, right.name)) ?? [],
     [environment?.projects]
   )
 
@@ -594,7 +595,7 @@ export function Sidebar({ compact = false, onShowTutorial }: SidebarProps): Reac
         <ScrollArea.Scrollbar className="flex w-2 touch-none select-none p-0.5" orientation="vertical"><ScrollArea.Thumb className="flex-1 rounded-full bg-border-strong" /></ScrollArea.Scrollbar>
       </ScrollArea.Root>
 
-      <footer className="flex min-h-[46px] shrink-0 items-center justify-between gap-[5px] border-t border-border bg-[color-mix(in_oklab,var(--surface)_96%,transparent)] px-[9px] py-[7px]">
+      <footer className="flex min-h-[46px] shrink-0 items-center justify-between gap-[5px] border-t border-border bg-[color-mix(in_oklab,var(--surface)_68%,var(--bg))] px-[9px] py-[7px]">
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
             <button className={sidebarFooterButtonClasses} aria-label="Appearance">

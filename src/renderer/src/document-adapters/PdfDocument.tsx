@@ -519,7 +519,7 @@ export function PdfDocument({ document }: DocumentAdapterProps): React.JSX.Eleme
           ref={container}
           tabIndex={0}
           className={cn(
-            'pdf-viewer-container absolute inset-0 overflow-auto outline-none',
+            'liresearch-pdf-viewer-host pdf-viewer-container absolute inset-0 overflow-auto outline-none',
             mode === 'annotate' && 'cursor-crosshair'
           )}
           onClick={addAnnotation}

@@ -67,7 +67,7 @@ export default function App(): React.JSX.Element {
     min: SIDEBAR_MIN_WIDTH,
     max: SIDEBAR_MAX_WIDTH,
     defaultWidth: SIDEBAR_DEFAULT_WIDTH,
-    cssVariable: '--sidebar-width',
+    cssVariable: '--app-sidebar-width',
     bodyClass: 'is-resizing-sidebar',
     onCommit: (sidebarWidth) => void updateSettings({ sidebarWidth })
   })
@@ -298,7 +298,7 @@ export default function App(): React.JSX.Element {
         inert={documentTransitioning || tutorialReplayOpen}
         aria-busy={documentTransitioning}
         className={cn(
-          'workspace-grid relative grid min-h-0 min-w-0 grid-cols-[var(--sidebar-width)_minmax(0,1fr)] transition-[grid-template-columns] duration-[220ms] ease-fluid-out max-[959px]:grid-cols-[minmax(0,1fr)]',
+          'workspace-grid relative grid min-h-0 min-w-0 grid-cols-[var(--app-sidebar-width)_minmax(0,1fr)] transition-[grid-template-columns] duration-[220ms] ease-fluid-out max-[959px]:grid-cols-[minmax(0,1fr)]',
           settings.sidebarCollapsed && 'sidebar-collapsed grid-cols-[0_minmax(0,1fr)] max-[959px]:grid-cols-[minmax(0,1fr)]'
         )}
       >
@@ -311,7 +311,7 @@ export default function App(): React.JSX.Element {
         </div>
         <div
           className={cn(
-            "sidebar-resizer absolute inset-y-0 left-[calc(var(--sidebar-width)-3px)] z-40 w-[6px] touch-none cursor-col-resize outline-0 after:absolute after:inset-y-0 after:left-0.5 after:w-px after:bg-transparent after:content-[''] hover:after:bg-accent focus-visible:after:bg-accent max-[959px]:hidden",
+            "sidebar-resizer absolute inset-y-0 left-[calc(var(--app-sidebar-width)-3px)] z-40 w-[6px] touch-none cursor-col-resize outline-0 after:absolute after:inset-y-0 after:left-0.5 after:w-px after:bg-transparent after:content-[''] hover:after:bg-accent focus-visible:after:bg-accent max-[959px]:hidden",
             settings.sidebarCollapsed && 'hidden'
           )}
           role="separator"

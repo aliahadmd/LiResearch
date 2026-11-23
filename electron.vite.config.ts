@@ -33,6 +33,27 @@ export default defineConfig({
   renderer: {
     root: resolve('src/renderer'),
     plugins: [
+      {
+        // pdfjs-dist/web/pdf_viewer.css ships unlayered global selectors
+        // (.sidebar, .dialog, .title, .description, .closeButton, :root) that
+        // outrank Tailwind's @layer utilities and hijack LiResearch's left
+        // sidebar (forcing white/dark-slate background, 239px width, rounded
+        // corners, and drop shadow) whenever a PDF tab loads. Scope the entire
+        // vendor stylesheet strictly to the PDF viewer host container.
+        name: 'liresearch-scope-pdfjs-css',
+        enforce: 'pre',
+        transform(code, id) {
+          const normalized = id.split('?')[0]?.replaceAll('\\', '/') ?? ''
+          if (!normalized.endsWith('/pdfjs-dist/web/pdf_viewer.css')) return null
+          const scoped = code
+            .replace(/(^|[^a-zA-Z0-9_-]):root\b/gm, '$1:scope')
+            .replace(/color-scheme:\s*light\s+dark\s*;/g, '')
+          return {
+            code: `@scope (.liresearch-pdf-viewer-host) {\n${scoped}\n}\n`,
+            map: null
+          }
+        }
+      },
       react(),
       tailwindcss(),
       {

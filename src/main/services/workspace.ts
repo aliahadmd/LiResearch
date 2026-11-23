@@ -9,6 +9,7 @@ import { Document, Packer, Paragraph } from 'docx'
 import { workbookToBytes } from '@office-kit/xlsx/io'
 import { addWorksheet, createWorkbook } from '@office-kit/xlsx/workbook'
 import { DesktopError } from '@main/errors'
+import { compareNatural } from '@shared/natural-sort'
 import type { AppDatabase, ProjectIndexFileRecord, ProjectRecord, TrackedFileRecord } from './database'
 import type {
   CaptureVideoFrameRequest,
@@ -1086,11 +1087,10 @@ export class WorkspaceService {
     }
 
     const entries = await readdir(videoDir, { withFileTypes: true }).catch(() => [])
-    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
     const videoNames = entries
       .filter((entry) => !entry.isSymbolicLink() && entry.isFile() && documentKindFromName(entry.name) === 'video')
       .map((entry) => entry.name)
-      .sort((left, right) => collator.compare(left, right))
+      .sort(compareNatural)
       .slice(0, 500)
 
     const currentName = basename(safeVideoPath)
@@ -2325,7 +2325,7 @@ function buildScopeTree(files: ProjectIndexFileRecord[]): ProjectScopeNode[] {
 
 function compareTreeNodes(left: WorkspaceTreeNode, right: WorkspaceTreeNode): number {
   if (left.kind !== right.kind) return left.kind === 'directory' ? -1 : 1
-  return left.name.localeCompare(right.name, undefined, { numeric: true, sensitivity: 'base' })
+  return compareNatural(left.name, right.name)
 }
 
 async function mapWithConcurrency<Input, Output>(

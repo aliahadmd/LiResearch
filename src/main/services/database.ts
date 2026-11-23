@@ -17,6 +17,7 @@ import {
   documentKindFromName,
   isDocumentKind
 } from '@shared/documents'
+import { compareNatural, naturalSortKey } from '@shared/natural-sort'
 import {
   DEFAULT_READING_SETTINGS,
   READING_COLUMN_WIDTHS,
@@ -64,7 +65,7 @@ const PREVIOUS_DATABASE_FILENAMES = ['aladdeen.sqlite', ['fl', 'uid', 'md.sqlite
 // and the coding agent). Keep those migration numbers reserved and migrate the
 // leftover metadata away instead of treating a user's existing profile as a
 // database from an unknown future release.
-const CURRENT_DATABASE_VERSION = 15
+const CURRENT_DATABASE_VERSION = 16
 
 function restorePreviousDatabase(
   destination: string,
@@ -314,7 +315,7 @@ export class AppDatabase {
       `)
       try {
         for (const project of this.listProjectsForDirectoryBackfill()) {
-          this.insertProjectDirectories(project.id, this.listProjectIndexForDirectoryBackfill(project.id))
+          this.insertProjectDirectories(project.id, this.listProjectIndexForDirectoryBackfill(project.id), false)
         }
         this.db.exec('PRAGMA user_version = 4; COMMIT;')
       } catch (error) {
@@ -568,6 +569,63 @@ export class AppDatabase {
       }
     }
 
+    if (row.user_version < 16) {
+      this.db.exec('BEGIN;')
+      try {
+        if (!this.columnExists('project_index_directories', 'sort_key')) {
+          this.db.exec("ALTER TABLE project_index_directories ADD COLUMN sort_key TEXT NOT NULL DEFAULT '';")
+        }
+        if (!this.columnExists('project_index_files', 'sort_key')) {
+          this.db.exec("ALTER TABLE project_index_files ADD COLUMN sort_key TEXT NOT NULL DEFAULT '';")
+        }
+        const directories = this.db
+          .prepare('SELECT project_id, relative_path, name FROM project_index_directories')
+          .all() as Array<{ project_id: string; relative_path: string; name: string }>
+        const updateDirectory = this.db.prepare(
+          'UPDATE project_index_directories SET sort_key = ? WHERE project_id = ? AND relative_path = ?'
+        )
+        for (const directory of directories) {
+          updateDirectory.run(naturalSortKey(directory.name), directory.project_id, directory.relative_path)
+        }
+
+        const files = this.db
+          .prepare('SELECT project_id, relative_path, name FROM project_index_files')
+          .all() as Array<{ project_id: string; relative_path: string; name: string }>
+        const updateFile = this.db.prepare(
+          'UPDATE project_index_files SET sort_key = ? WHERE project_id = ? AND relative_path = ?'
+        )
+        for (const file of files) {
+          updateFile.run(naturalSortKey(file.name), file.project_id, file.relative_path)
+        }
+
+        this.db.exec(`
+          DROP INDEX IF EXISTS project_index_directory_parent;
+          CREATE INDEX project_index_directory_parent
+            ON project_index_directories(
+              project_id,
+              parent_path,
+              sort_key,
+              name COLLATE NOCASE,
+              relative_path COLLATE NOCASE
+            );
+          DROP INDEX IF EXISTS project_index_file_parent_page;
+          CREATE INDEX project_index_file_parent_page
+            ON project_index_files(
+              project_id,
+              parent_path,
+              sort_key,
+              name COLLATE NOCASE,
+              relative_path COLLATE NOCASE
+            );
+          PRAGMA user_version = 16;
+          COMMIT;
+        `)
+      } catch (error) {
+        this.db.exec('ROLLBACK;')
+        throw error
+      }
+    }
+
     this.repairLegacyWorkspaceHistory()
   }
 
@@ -587,6 +645,11 @@ export class AppDatabase {
     return Boolean(this.db.prepare(
       "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?"
     ).get(name))
+  }
+
+  private columnExists(table: 'project_index_directories' | 'project_index_files', column: string): boolean {
+    const columns = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>
+    return columns.some((entry) => entry.name === column)
   }
 
   private listProjectsForDirectoryBackfill(): Array<{ id: string }> {
@@ -799,9 +862,14 @@ export class AppDatabase {
     return (this.db
       .prepare(`SELECT id, environment_id, path, name, last_opened_at, scope_mode, include_paths,
         exclude_patterns, enabled_document_kinds, group_name, pinned, archived, file_count, index_status, indexed_at
-        FROM environment_projects WHERE environment_id = ?
-        ORDER BY pinned DESC, COALESCE(group_name, '') COLLATE NOCASE, name COLLATE NOCASE`)
-      .all(environmentId) as unknown as ProjectRow[]).map(projectFromRow)
+        FROM environment_projects WHERE environment_id = ?`)
+      .all(environmentId) as unknown as ProjectRow[])
+      .map(projectFromRow)
+      .sort((left, right) =>
+        Number(right.pinned) - Number(left.pinned) ||
+        compareNatural(left.groupName ?? '', right.groupName ?? '') ||
+        compareNatural(left.name, right.name)
+      )
   }
 
   getProject(id: string): ProjectRecord | null {
@@ -926,14 +994,15 @@ export class AppDatabase {
     this.db.prepare('DELETE FROM project_index_files WHERE project_id = ?').run(projectId)
     this.db.prepare('DELETE FROM project_index_directories WHERE project_id = ?').run(projectId)
     const insert = this.db.prepare(`INSERT INTO project_index_files
-      (project_id, relative_path, parent_path, name, mtime_ms, size, document_kind)
-      VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      (project_id, relative_path, parent_path, name, sort_key, mtime_ms, size, document_kind)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
     for (const file of files) {
       insert.run(
         projectId,
         file.relativePath,
         file.parentPath,
         file.name,
+        naturalSortKey(file.name),
         file.mtimeMs,
         file.size,
         file.documentKind
@@ -956,21 +1025,34 @@ export class AppDatabase {
         .prepare('SELECT 1 FROM project_index_files WHERE project_id = ? AND relative_path = ?')
         .get(projectId, file.relativePath)
       this.db.prepare(`INSERT INTO project_index_files
-        (project_id, relative_path, parent_path, name, mtime_ms, size, document_kind)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        (project_id, relative_path, parent_path, name, sort_key, mtime_ms, size, document_kind)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(project_id, relative_path) DO UPDATE SET
           parent_path = excluded.parent_path,
           name = excluded.name,
+          sort_key = excluded.sort_key,
           mtime_ms = excluded.mtime_ms,
           size = excluded.size,
           document_kind = excluded.document_kind`)
-        .run(projectId, file.relativePath, file.parentPath, file.name, file.mtimeMs, file.size, file.documentKind)
+        .run(
+          projectId,
+          file.relativePath,
+          file.parentPath,
+          file.name,
+          naturalSortKey(file.name),
+          file.mtimeMs,
+          file.size,
+          file.documentKind
+        )
       if (!existing) {
         const increment = this.db.prepare(`INSERT INTO project_index_directories
-          (project_id, relative_path, parent_path, name, descendant_count) VALUES (?, ?, ?, ?, 1)
-          ON CONFLICT(project_id, relative_path) DO UPDATE SET descendant_count = descendant_count + 1`)
+          (project_id, relative_path, parent_path, name, sort_key, descendant_count) VALUES (?, ?, ?, ?, ?, 1)
+          ON CONFLICT(project_id, relative_path) DO UPDATE SET
+            name = excluded.name,
+            sort_key = excluded.sort_key,
+            descendant_count = descendant_count + 1`)
         for (const directory of ancestorDirectories(file.relativePath)) {
-          increment.run(projectId, directory.relativePath, directory.parentPath, directory.name)
+          increment.run(projectId, directory.relativePath, directory.parentPath, directory.name, naturalSortKey(directory.name))
         }
         this.db.prepare('UPDATE environment_projects SET file_count = file_count + 1 WHERE id = ?').run(projectId)
       }
@@ -1005,7 +1087,7 @@ export class AppDatabase {
     }
   }
 
-  private insertProjectDirectories(projectId: string, files: ProjectIndexFileRecord[]): void {
+  private insertProjectDirectories(projectId: string, files: ProjectIndexFileRecord[], includeSortKey = true): void {
     const directories = new Map<string, { parentPath: string; name: string; descendantCount: number }>()
     for (const file of files) {
       const parts = file.relativePath.split('/')
@@ -1018,10 +1100,25 @@ export class AppDatabase {
         parentPath = relativePath
       }
     }
-    const insert = this.db.prepare(`INSERT INTO project_index_directories
+    if (includeSortKey) {
+      const insert = this.db.prepare(`INSERT INTO project_index_directories
+        (project_id, relative_path, parent_path, name, sort_key, descendant_count) VALUES (?, ?, ?, ?, ?, ?)`)
+      for (const [relativePath, directory] of directories) {
+        insert.run(
+          projectId,
+          relativePath,
+          directory.parentPath,
+          directory.name,
+          naturalSortKey(directory.name),
+          directory.descendantCount
+        )
+      }
+      return
+    }
+    const insertLegacy = this.db.prepare(`INSERT INTO project_index_directories
       (project_id, relative_path, parent_path, name, descendant_count) VALUES (?, ?, ?, ?, ?)`)
     for (const [relativePath, directory] of directories) {
-      insert.run(projectId, relativePath, directory.parentPath, directory.name, directory.descendantCount)
+      insertLegacy.run(projectId, relativePath, directory.parentPath, directory.name, directory.descendantCount)
     }
   }
 
@@ -1050,7 +1147,7 @@ export class AppDatabase {
         SELECT relative_path, name, 'directory' AS kind, descendant_count
         FROM project_index_directories
         WHERE project_id = ? AND parent_path = ?
-        ORDER BY name COLLATE NOCASE, relative_path COLLATE NOCASE
+        ORDER BY sort_key, name COLLATE NOCASE, relative_path COLLATE NOCASE
         LIMIT ? OFFSET ?
       `).all(projectId, parentPath, remaining, cursor) as ChildRow[]
       rows.push(...directories)
@@ -1062,7 +1159,7 @@ export class AppDatabase {
         SELECT relative_path, name, 'file' AS kind, NULL AS descendant_count
         FROM project_index_files
         WHERE project_id = ? AND parent_path = ?
-        ORDER BY name COLLATE NOCASE, relative_path COLLATE NOCASE
+        ORDER BY sort_key, name COLLATE NOCASE, relative_path COLLATE NOCASE
         LIMIT ? OFFSET ?
       `).all(projectId, parentPath, remaining, fileOffset) as ChildRow[]
       rows.push(...files)
@@ -1115,7 +1212,7 @@ export class AppDatabase {
         JOIN environment_projects p ON p.id = f.project_id
         WHERE p.environment_id = ? AND p.archived = 0
           AND (? = '' OR f.name LIKE ? ESCAPE '\\' OR f.relative_path LIKE ? ESCAPE '\\')
-        ORDER BY p.pinned DESC, p.last_opened_at DESC, f.name COLLATE NOCASE
+        ORDER BY p.pinned DESC, p.last_opened_at DESC, f.sort_key, f.name COLLATE NOCASE
         LIMIT ?`)
       .all(environmentId, query, pattern, pattern, limit) as Array<{
         project_id: string

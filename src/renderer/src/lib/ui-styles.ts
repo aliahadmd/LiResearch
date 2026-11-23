@@ -100,7 +100,7 @@ export function documentActionButtonClasses(active = false): string {
 }
 
 export const sidebarClasses =
-  'sidebar environment-sidebar flex h-full min-h-0 w-(--sidebar-width) flex-col border-r border-border bg-[color-mix(in_oklab,var(--surface)_98%,var(--bg))]'
+  'sidebar environment-sidebar flex h-full min-h-0 w-(--app-sidebar-width) flex-col border-r border-border bg-[color-mix(in_oklab,var(--surface)_55%,var(--bg))]'
 
 export const sidebarIconButtonClasses =
   'sidebar-icon-button grid h-7 w-7 place-items-center rounded-md border-0 bg-transparent p-0 text-foreground-muted transition-[transform,background-color,color] duration-[140ms] ease-fluid-out active:scale-[.97] hover:bg-surface-hover hover:text-foreground'

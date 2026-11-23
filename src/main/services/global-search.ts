@@ -7,6 +7,7 @@ import createSearchWorker from './search-worker?nodeWorker'
 import type { AppDatabase, ProjectRecord, TrackedFileRecord } from './database'
 import type { WorkspaceService } from './workspace'
 import { DesktopError } from '@main/errors'
+import { compareNatural } from '@shared/natural-sort'
 import {
   IPC,
   type GlobalSearchEvent,
@@ -76,7 +77,7 @@ export class GlobalSearchService {
     const allProjects = this.database.listProjects(environmentId)
     const activeProjects = allProjects
       .filter((project) => !project.archived)
-      .sort((left, right) => Number(right.pinned) - Number(left.pinned) || left.name.localeCompare(right.name))
+      .sort((left, right) => Number(right.pinned) - Number(left.pinned) || compareNatural(left.name, right.name))
     let projects: ProjectRecord[]
     if (request.scope.kind === 'project') {
       const projectId = request.scope.projectId
