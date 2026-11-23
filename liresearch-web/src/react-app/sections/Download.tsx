@@ -60,7 +60,7 @@ export function Download({ artifact }: { artifact: ReleaseArtifact }): ReactNode
 	return (
 		<section id="download" className="relative mx-auto w-full max-w-6xl px-5 py-24 md:px-8 md:py-32">
 			<SectionHeading eyebrow="Download" title="Get LiResearch for your Mac.">
-				Free and open source under GPLv3. One download, no account, nothing else to install.
+				Free and open source under GPLv3. One download, nothing else to install.
 			</SectionHeading>
 
 			<div className="mt-14 grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">

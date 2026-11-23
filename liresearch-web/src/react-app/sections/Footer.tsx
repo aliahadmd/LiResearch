@@ -16,7 +16,7 @@ export function FinalCallToAction({ artifact }: { artifact: ReleaseArtifact }): 
 					Your research, <span className="text-shimmer">connected.</span>
 				</h2>
 				<p data-reveal style={{ "--delay": "180ms" } as CSSProperties} className="mt-5 max-w-xl text-lg leading-relaxed text-ink-soft">
-					Every file in one calm place, and nothing ever leaves your Mac. Zero cloud, zero catch.
+					Every file in one calm place, kept in standard formats you own. Zero lock-in, zero catch.
 				</p>
 				<div data-reveal style={{ "--delay": "260ms" } as CSSProperties} className="mt-9">
 					<DownloadButton artifact={artifact} size="lg" />

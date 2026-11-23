@@ -250,8 +250,8 @@ export const searchDemoQueries = [
 
 export const guidedSteps = [
 	{
-		title: "Research stays on your Mac",
-		detail: "LiResearch reads and edits documents where they already live. No account, cloud, or connection needed.",
+		title: "Your files stay in place",
+		detail: "LiResearch reads and edits documents right where they already live—no importing or format lock-in.",
 		image: screenshots.welcomeLocal,
 	},
 	{
@@ -288,9 +288,9 @@ export const themePresets = [
 ] as const;
 
 export const privacyStats = [
-	{ value: 0, suffix: "", label: "Accounts to create" },
-	{ value: 0, suffix: "", label: "Files uploaded anywhere" },
-	{ value: 100, suffix: "%", label: "Works offline" },
+	{ value: 0, suffix: "", label: "Tracking or analytics" },
+	{ value: 0, suffix: "", label: "Forced file conversions" },
+	{ value: 100, suffix: "%", label: "Files kept in place" },
 	{ value: 7, suffix: "", label: "Formats in one window" },
 ] as const;
 
@@ -300,8 +300,8 @@ export const privacyPoints = [
 		detail: "Documents stay in their folders, in their original format. Use them in any other app, any time.",
 	},
 	{
-		title: "Nothing leaves your Mac",
-		detail: "No sign-in, no sync, no analytics. LiResearch doesn't even fetch remote images inside your documents.",
+		title: "Private by design",
+		detail: "No invasive analytics or tracking. You stay in control of your research and how you work with it.",
 	},
 	{
 		title: "Only the essentials remembered",

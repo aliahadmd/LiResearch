@@ -34,7 +34,7 @@ describe("LiResearch landing page", () => {
 			"Your files never move.",
 			"Find the passage, not just the file.",
 			"Up and running in a minute.",
-			"Private by design. Offline by default.",
+			"Private by design. Yours to keep.",
 			"Questions, answered.",
 		]) {
 			expect(screen.getByRole("heading", { name: heading })).toBeInTheDocument();

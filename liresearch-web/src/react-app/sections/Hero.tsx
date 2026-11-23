@@ -55,7 +55,7 @@ export function Hero({ artifact }: { artifact: ReleaseArtifact }): ReactNode {
 					style={{ "--delay": "180ms" } as CSSProperties}
 				>
 					LiResearch opens your Markdown, Word, Excel, PowerPoint, PDF, HTML, and Video files right where they live,
-					so you can read, edit, watch, and search them side by side. No account. No cloud. No conversion.
+					so you can read, edit, watch, and search them side by side. No moving. No copying. No conversion.
 				</p>
 
 				<div className="rise-in mt-9 flex flex-col items-center gap-3 sm:flex-row" style={{ "--delay": "270ms" } as CSSProperties}>

@@ -1,7 +1,7 @@
 {
 	"name": "LiResearch",
 	"short_name": "LiResearch",
-	"description": "A local-first, offline research workspace for Markdown, HTML, Word, PDF, Excel, and PowerPoint.",
+	"description": "A research workspace for Markdown, HTML, Word, PDF, Excel, PowerPoint, and Video.",
 	"start_url": "/",
 	"display": "standalone",
 	"background_color": "#ffffff",

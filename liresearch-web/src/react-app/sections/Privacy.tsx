@@ -59,9 +59,9 @@ export function Privacy(): ReactNode {
 					} as CSSProperties
 				}
 			>
-				<SectionHeading eyebrow="Privacy" title="Private by design. Offline by default.">
-					LiResearch has no account, no cloud, and no tracking. Your research stays on your Mac, in your
-					folders, in formats you own.
+				<SectionHeading eyebrow="Privacy" title="Private by design. Yours to keep.">
+					LiResearch respects your privacy, with no tracking or lock-in. Your research stays in your
+					folders, in standard formats you own.
 				</SectionHeading>
 
 				<dl className="mt-16 grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-line bg-[var(--line)] md:grid-cols-4">

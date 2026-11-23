@@ -87,18 +87,18 @@ its npm namespace transition. See `THIRD_PARTY_NOTICES.md` for attribution.
 
 ### XLSX
 
-XLSX editing is fully offline. The renderer lazily loads the Apache-2.0
+XLSX editing lazily loads the Apache-2.0
 [Univer](https://github.com/dream-num/univer) spreadsheet engine, while an
 isolated worker uses the MIT-licensed
 [`@office-kit/xlsx`](https://github.com/office-kit/xlsx) codec to read and write
-OOXML locally. Spreadsheet package versions are exact-pinned and release
+OOXML directly. Spreadsheet package versions are exact-pinned and release
 packaging rejects Univer Pro packages and CDN runtime code. Workbooks containing
 features LiResearch cannot render are protected by compatibility-copy or read-only
 handling instead of being silently rewritten.
 
 ### PPTX
 
-PPTX editing is fully offline and lazily loads the Apache-2.0
+PPTX editing lazily loads the Apache-2.0
 [`pptx-viewer`](https://github.com/ChristopherVR/pptx-viewer) stack. LiResearch
 keeps the viewer behind an internal JSON-safe presentation API, disables its
 cloud, collaboration, export, recording, and built-in AI surfaces, and owns all

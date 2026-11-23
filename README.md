@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>One calm workspace for all your research documents, right on your Mac.</strong><br>
-  Read, edit, watch, organize, and search Markdown, Word, Excel, PowerPoint, PDF, HTML, and Video files in place. Fully offline.
+  Read, edit, watch, organize, and search Markdown, Word, Excel, PowerPoint, PDF, HTML, and Video files in place.
 </p>
 
 <p align="center">
@@ -23,7 +23,7 @@ Research ends up scattered across notes, reports, spreadsheets, slide decks, and
 
 - **Every format in one place.** Markdown, HTML, Word (.docx), PDF, Excel (.xlsx), PowerPoint (.pptx), and Video (.mp4, .m4v, .webm, .mov, .mkv).
 - **Your files never move.** LiResearch opens documents where they already live and saves changes back to the same file.
-- **Private by design.** No account, no cloud, no tracking. It works without an internet connection.
+- **Private by design.** Built to respect your privacy, with no tracking and full control over your files.
 - **Find the passage, not just the file.** Search inside every document at once and jump straight to the match.
 
 ## Download and install
@@ -163,10 +163,10 @@ Choose light, dark, or follow your Mac's setting, and pick from eight themes: Li
 
 ## Privacy
 
-LiResearch works entirely on your Mac.
+LiResearch respects your files and your privacy.
 
-- There is no account, sign-in, or cloud sync.
-- It doesn't fetch remote images or content and sends no analytics or tracking data.
+- Your documents remain in their original folders on disk and are never copied into a proprietary vault.
+- It sends no analytics or tracking data.
 - It only remembers which folders and files you've added, your open tabs, and your settings. That information is stored on your Mac in `~/Library/Application Support/LiResearch`. Your documents' contents are never copied there.
 
 ## Questions

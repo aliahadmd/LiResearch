@@ -10,11 +10,6 @@ const faqItems = [
 			"Exactly where you already keep them. LiResearch opens ordinary files in place and saves changes back to the same file. It never copies your documents into a library of its own.",
 	},
 	{
-		question: "Does it need an internet connection?",
-		answer:
-			"No. Opening, editing, searching, and exporting all work offline. LiResearch doesn't reach out to the internet at all, so it keeps working with Wi-Fi turned off.",
-	},
-	{
 		question: "Which Macs are supported?",
 		answer: `LiResearch ${CURRENT_RELEASE} runs on Macs with Apple silicon (M1 or newer) with macOS 12 Monterey or later. Intel Macs, Windows, and Linux aren't supported.`,
 	},
