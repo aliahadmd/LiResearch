@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DocumentView } from '@renderer/components/DocumentView'
 import { VideoDocument } from '@renderer/document-adapters/VideoDocument'
 import { getDocumentRuntime } from '@renderer/document-adapters/runtime'
 import { useAppStore } from '@renderer/store/app-store'
@@ -112,6 +113,7 @@ describe('VideoDocument player and Markdown bookmark drawer', () => {
   }
 
   beforeEach(() => {
+    window.localStorage.clear()
     Object.defineProperty(window, 'matchMedia', {
       configurable: true,
       writable: true,
@@ -389,5 +391,104 @@ describe('VideoDocument player and Markdown bookmark drawer', () => {
     fireEvent.click(screen.getByRole('button', { name: /Load \.srt \/ \.vtt/i }))
     await waitFor(() => expect(pickSubtitle).toHaveBeenCalledOnce())
     expect(await screen.findByText('External subtitle line.')).toBeVisible()
+  })
+
+  it('keeps right sidebar hidden, preserves fullscreen DOM host & preferences, and saves previous position when advancing to the next video', async () => {
+    const secondFileId = '55555555-5555-4555-8555-555555555555'
+    const firstVideo = makeVideoDocument()
+    const secondVideo: BinaryOpenDocument = {
+      ...firstVideo,
+      id: secondFileId,
+      relativePath: 'interviews/session-02.mp4',
+      name: 'session-02.mp4',
+      location: 'Research › interviews/session-02.mp4',
+      fullPath: '/Research/interviews/session-02.mp4',
+      session: {
+        id: '66666666-6666-4666-8666-666666666666',
+        url: 'liresearch-document://session/66666666-6666-4666-8666-666666666666',
+        byteLength: 8192
+      }
+    }
+
+    const playSpy = vi.fn().mockResolvedValue(undefined)
+    useAppStore.setState({
+      documents: [firstVideo, secondVideo],
+      activeFileId: firstVideo.id,
+      pendingVideoAutoPlay: null
+    })
+
+    const view = render(<DocumentView />)
+
+    // Wait for lazy VideoDocument adapter to mount inside DocumentView.
+    const initialVideo = (await waitFor(() => {
+      const el = document.querySelector('video')
+      expect(el).toBeTruthy()
+      return el
+    })) as HTMLVideoElement
+    initialVideo.play = playSpy
+    Object.defineProperty(initialVideo, 'duration', { configurable: true, value: 300 })
+    Object.defineProperty(initialVideo, 'readyState', { configurable: true, value: 4 })
+    fireEvent(initialVideo, new Event('loadedmetadata'))
+
+    // Hide the right sidebar and lower volume to 40%.
+    fireEvent.click(screen.getByRole('button', { name: 'Hide bookmarks panel' }))
+    expect(screen.queryByRole('complementary', { name: 'Video bookmarks and notes' })).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Volume'), { target: { value: '0.4' } })
+    expect(initialVideo.volume).toBeCloseTo(0.4)
+
+    // Advance playback on video 1 to 02:00 (120s) and simulate active fullscreen on the video host container.
+    initialVideo.currentTime = 120
+    fireEvent(initialVideo, new Event('timeupdate'))
+    const fullscreenHost = initialVideo.parentElement?.parentElement as HTMLElement
+    expect(fullscreenHost).toBeTruthy()
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: fullscreenHost })
+    fireEvent(document, new Event('fullscreenchange'))
+    expect((await screen.findAllByRole('button', { name: 'Exit fullscreen' })).length).toBeGreaterThan(0)
+
+    // Switch to the next video with auto-play queued (as Auto-next does).
+    savePlaybackState.mockClear()
+    act(() => {
+      useAppStore.setState({
+        activeFileId: secondVideo.id,
+        pendingVideoAutoPlay: { fileId: secondVideo.id, playbackRate: 1.25 }
+      })
+    })
+
+    await waitFor(() => {
+      expect(document.querySelector('video')?.getAttribute('src')).toBe(secondVideo.session.url)
+    })
+
+    // 1. Exact same <video> and fullscreen host DOM elements stay mounted (browser does NOT exit fullscreen).
+    expect(document.querySelector('video')).toBe(initialVideo)
+    expect(fullscreenHost.isConnected).toBe(true)
+    expect(screen.getAllByText('session-02.mp4').length).toBeGreaterThan(0)
+    expect(screen.getAllByRole('button', { name: 'Exit fullscreen' }).length).toBeGreaterThan(0)
+
+    // 2. Right sidebar stays hidden until the user manually shows it.
+    expect(screen.queryByRole('complementary', { name: 'Video bookmarks and notes' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Show bookmarks panel' })).toBeInTheDocument()
+
+    // 3. Video 1's mid-video resume time (120s) was preserved accurately (not overwritten with 0 on src swap).
+    expect(savePlaybackState).toHaveBeenCalledWith(expect.objectContaining({
+      fileId: firstVideo.id,
+      positionSeconds: 120
+    }))
+
+    // 4. Video 2 loads metadata, preserves 40% volume + carried 1.25x speed, and auto-plays seamlessly.
+    fireEvent(initialVideo, new Event('loadedmetadata'))
+    await waitFor(() => expect(playSpy).toHaveBeenCalled())
+    expect(initialVideo.volume).toBeCloseTo(0.4)
+    expect(initialVideo.playbackRate).toBe(1.25)
+
+    // 5. Even after a full unmount/remount (e.g., switching to a Markdown tab and returning, or app restart),
+    //    the hidden right sidebar and volume preference remain persisted.
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: null })
+    view.unmount()
+
+    render(<VideoDocument document={secondVideo} />)
+    expect(screen.queryByRole('complementary', { name: 'Video bookmarks and notes' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Show bookmarks panel' })).toBeInTheDocument()
+    const remountedVideo = document.querySelector('video') as HTMLVideoElement
+    expect(remountedVideo.volume).toBeCloseTo(0.4)
   })
 })

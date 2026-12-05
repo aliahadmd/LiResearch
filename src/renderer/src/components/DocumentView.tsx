@@ -18,13 +18,19 @@ export function DocumentView(): React.JSX.Element {
 
   const adapter = DocumentAdapterRegistry[document.documentKind]
   const Adapter = adapter.component
+  // Keep VideoDocument mounted across video-to-video transitions so active
+  // fullscreen mode, the <video> host, and the Web Audio graph stay intact
+  // when advancing to the next video or switching video tabs.
+  const adapterKey = document.documentKind === 'video'
+    ? 'video'
+    : ('loadGeneration' in document ? `${document.id}:${document.loadGeneration}` : document.id)
 
   return (
     <section className="document-workspace relative grid min-h-0 min-w-0 grid-rows-[minmax(0,1fr)_27px] bg-surface-elevated">
       {document.documentKind === 'markdown' && <DocumentActions />}
       <div className="document-main h-full min-h-0 min-w-0">
         <DocumentAdapterBoundary
-          key={'loadGeneration' in document ? `${document.id}:${document.loadGeneration}` : document.id}
+          key={adapterKey}
           document={document}
         >
           <Suspense fallback={<AdapterLoading document={document} />}>
@@ -58,6 +64,15 @@ class DocumentAdapterBoundary extends Component<{
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
     console.error('Document adapter failed', error, info.componentStack)
+  }
+
+  componentDidUpdate(prevProps: { document: OpenDocument }): void {
+    if (!this.state.error) return
+    const prevGeneration = 'loadGeneration' in prevProps.document ? prevProps.document.loadGeneration : 0
+    const nextGeneration = 'loadGeneration' in this.props.document ? this.props.document.loadGeneration : 0
+    if (prevProps.document.id !== this.props.document.id || prevGeneration !== nextGeneration) {
+      this.setState({ error: null })
+    }
   }
 
   render(): ReactNode {

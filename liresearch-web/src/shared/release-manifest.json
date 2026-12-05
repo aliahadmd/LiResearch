@@ -1,10 +1,10 @@
 {
-  "version": "0.9.15",
+  "version": "0.9.16",
   "build": 1,
   "macos": {
     "arm64": {
-      "byteSize": 203995657,
-      "sha256": "b207985701eff26bc34198b44f3c080b44f9ec8c5d6d7869a796d7446c3863fd"
+      "byteSize": 204001607,
+      "sha256": "4556742bbdf9150389200e7fb76bb7a0790b7236ec63742d593f466e5adcb187"
     }
   }
 }

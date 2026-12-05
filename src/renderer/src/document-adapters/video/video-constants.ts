@@ -5,6 +5,86 @@ export const FRAME_STEP_SECONDS = 1 / 30
 export const ZOOM_LEVELS = [1, 1.5, 2, 3] as const
 export const AUDIO_GAIN_PRESETS = [1, 1.5, 2, 3] as const
 export type SubtitleSize = 'small' | 'normal' | 'large'
+export type VideoDrawerTab = 'bookmarks' | 'transcript' | 'queue' | 'note'
+
+export interface VideoPlayerPreferences {
+  drawerOpen: boolean
+  drawerRatio: number
+  drawerTab: VideoDrawerTab
+  volume: number
+  muted: boolean
+  subtitlesEnabled: boolean
+  subtitleSize: SubtitleSize
+  audioGain: number
+  monoAudio: boolean
+  autoPauseOnBookmark: boolean
+}
+
+export const VIDEO_PREFS_STORAGE_KEY = 'liresearch-video-player-prefs'
+const LEGACY_DRAWER_RATIO_STORAGE_KEY = 'liresearch-video-drawer-ratio'
+
+export const DEFAULT_VIDEO_PLAYER_PREFERENCES: VideoPlayerPreferences = {
+  drawerOpen: true,
+  drawerRatio: 36,
+  drawerTab: 'bookmarks',
+  volume: 1,
+  muted: false,
+  subtitlesEnabled: true,
+  subtitleSize: 'normal',
+  audioGain: 1,
+  monoAudio: false,
+  autoPauseOnBookmark: true
+}
+
+function isVideoDrawerTab(value: unknown): value is VideoDrawerTab {
+  return value === 'bookmarks' || value === 'transcript' || value === 'queue' || value === 'note'
+}
+
+function isSubtitleSize(value: unknown): value is SubtitleSize {
+  return value === 'small' || value === 'normal' || value === 'large'
+}
+
+export function readStoredVideoPreferences(): VideoPlayerPreferences {
+  const result: VideoPlayerPreferences = { ...DEFAULT_VIDEO_PLAYER_PREFERENCES }
+  try {
+    const legacyRatioRaw = window.localStorage.getItem(LEGACY_DRAWER_RATIO_STORAGE_KEY)
+    const legacyRatio = legacyRatioRaw ? Number(legacyRatioRaw) : Number.NaN
+    if (Number.isFinite(legacyRatio) && legacyRatio >= 26 && legacyRatio <= 52) {
+      result.drawerRatio = legacyRatio
+    }
+
+    const raw = window.localStorage.getItem(VIDEO_PREFS_STORAGE_KEY)
+    if (!raw) return result
+    const parsed = JSON.parse(raw) as Partial<Record<keyof VideoPlayerPreferences, unknown>>
+    if (typeof parsed.drawerOpen === 'boolean') result.drawerOpen = parsed.drawerOpen
+    if (typeof parsed.drawerRatio === 'number' && Number.isFinite(parsed.drawerRatio)) {
+      result.drawerRatio = Math.min(52, Math.max(26, parsed.drawerRatio))
+    }
+    if (isVideoDrawerTab(parsed.drawerTab)) result.drawerTab = parsed.drawerTab
+    if (typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)) {
+      result.volume = Math.min(1, Math.max(0, parsed.volume))
+    }
+    if (typeof parsed.muted === 'boolean') result.muted = parsed.muted
+    if (typeof parsed.subtitlesEnabled === 'boolean') result.subtitlesEnabled = parsed.subtitlesEnabled
+    if (isSubtitleSize(parsed.subtitleSize)) result.subtitleSize = parsed.subtitleSize
+    if (typeof parsed.audioGain === 'number' && Number.isFinite(parsed.audioGain)) {
+      result.audioGain = Math.min(3, Math.max(1, parsed.audioGain))
+    }
+    if (typeof parsed.monoAudio === 'boolean') result.monoAudio = parsed.monoAudio
+    if (typeof parsed.autoPauseOnBookmark === 'boolean') result.autoPauseOnBookmark = parsed.autoPauseOnBookmark
+  } catch {
+    // Ignore malformed or restricted localStorage environments.
+  }
+  return result
+}
+
+export function writeStoredVideoPreferences(prefs: VideoPlayerPreferences): void {
+  try {
+    window.localStorage.setItem(VIDEO_PREFS_STORAGE_KEY, JSON.stringify(prefs))
+  } catch {
+    // Ignore storage persistence errors.
+  }
+}
 
 export const COLOR_STYLES: Record<VideoBookmarkColor, {
   label: string

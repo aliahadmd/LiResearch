@@ -78,7 +78,10 @@ import {
   FRAME_STEP_SECONDS,
   PLAYBACK_RATES,
   compactNoteLocationLabel,
-  type SubtitleSize
+  readStoredVideoPreferences,
+  writeStoredVideoPreferences,
+  type SubtitleSize,
+  type VideoDrawerTab
 } from './video/video-constants'
 
 interface ComposerState {
@@ -91,21 +94,7 @@ interface ComposerState {
   preview: boolean
 }
 
-type DrawerTab = 'bookmarks' | 'transcript' | 'queue' | 'note'
 type VideoLayoutMode = 'horizontal' | 'vertical' | 'tabbed'
-
-const DRAWER_RATIO_STORAGE_KEY = 'liresearch-video-drawer-ratio'
-
-function readStoredDrawerRatio(): number {
-  try {
-    const raw = window.localStorage.getItem(DRAWER_RATIO_STORAGE_KEY)
-    const parsed = raw ? Number(raw) : Number.NaN
-    if (Number.isFinite(parsed) && parsed >= 26 && parsed <= 52) return parsed
-  } catch {
-    // Ignore storage read failures in restricted environments.
-  }
-  return 36
-}
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
@@ -133,7 +122,21 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
   const bodyTextareaRef = useRef<HTMLTextAreaElement>(null)
   const fullscreenQuickTitleRef = useRef<HTMLInputElement>(null)
 
-  const pendingSeekRef = useRef<{ startSeconds: number; endSeconds?: number } | null>(null)
+  const pendingSeekRef = useRef<{ fileId: string; startSeconds: number; endSeconds?: number } | null>(null)
+  const pendingAutoPlayRef = useRef<string | null>(null)
+  const loadedSessionUrlRef = useRef<string | null>(null)
+  const previousVideoKeyRef = useRef<string | null>(null)
+  const liveSnapshotRef = useRef<{
+    fileId: string
+    currentTime: number
+    duration: number
+    playbackRate: number
+  }>({
+    fileId: document.id,
+    currentTime: 0,
+    duration: 0,
+    playbackRate: 1
+  })
   const lastSavedPlaybackRef = useRef<{ position: number; rate: number; at: number }>({
     position: 0,
     rate: 1,
@@ -182,21 +185,23 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
     return 'horizontal'
   }, [containerHeight, containerWidth])
 
+  const [initialPrefs] = useState(readStoredVideoPreferences)
+
   // Low-frequency player states only — NO currentTime or hoverTime state!
   const [playing, setPlaying] = useState(false)
   const [duration, setDuration] = useState(0)
   const [videoDimensions, setVideoDimensions] = useState({ width: 0, height: 0 })
-  const [volume, setVolume] = useState(1)
-  const [muted, setMuted] = useState(false)
+  const [volume, setVolume] = useState(initialPrefs.volume)
+  const [muted, setMuted] = useState(initialPrefs.muted)
   const [playbackRate, setPlaybackRate] = useState(1)
-  const [fullscreen, setFullscreen] = useState(false)
+  const [fullscreen, setFullscreen] = useState(() => Boolean(window.document.fullscreenElement))
   const [hudVisible, setHudVisible] = useState(true)
   const [videoError, setVideoError] = useState<string | null>(null)
-  const [subtitlesEnabled, setSubtitlesEnabled] = useState(true)
+  const [subtitlesEnabled, setSubtitlesEnabled] = useState(initialPrefs.subtitlesEnabled)
   const [selectedTrackId, setSelectedTrackId] = useState('')
   const [externalTracks, setExternalTracks] = useState<VideoSubtitleTrack[]>([])
   const [subtitleOffsetSeconds, setSubtitleOffsetSeconds] = useState(0)
-  const [subtitleSize, setSubtitleSize] = useState<SubtitleSize>('normal')
+  const [subtitleSize, setSubtitleSize] = useState<SubtitleSize>(initialPrefs.subtitleSize)
   const [playlist, setPlaylist] = useState<VideoPlaylistState | null>(null)
   const [upNextCountdown, setUpNextCountdown] = useState<{ siblingName: string; secondsLeft: number } | null>(null)
   const [resumedBannerSeconds, setResumedBannerSeconds] = useState<number | null>(null)
@@ -210,8 +215,8 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
   const [osd, setOsd] = useState<{ id: number; text: string } | null>(null)
 
   // Audio boost & stage transform controls.
-  const [audioGain, setAudioGain] = useState(1)
-  const [monoAudio, setMonoAudio] = useState(false)
+  const [audioGain, setAudioGain] = useState(initialPrefs.audioGain)
+  const [monoAudio, setMonoAudio] = useState(initialPrefs.monoAudio)
   const [zoom, setZoom] = useState(1)
   const [rotation, setRotation] = useState(0)
   const [pan, setPan] = useState({ x: 0, y: 0 })
@@ -222,12 +227,12 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
   // Updated at most 1 Hz ONLY while bookmarks.length === 0 so empty CTA displays current time.
   const [emptyCtaSecond, setEmptyCtaSecond] = useState(0)
 
-  // Drawer & notes state.
-  const [drawerOpen, setDrawerOpen] = useState(true)
-  const [drawerRatio, setDrawerRatio] = useState<number>(readStoredDrawerRatio)
-  const [drawerTab, setDrawerTab] = useState<DrawerTab>('bookmarks')
+  // Drawer & notes state (preferences persisted across videos and restarts).
+  const [drawerOpen, setDrawerOpen] = useState(initialPrefs.drawerOpen)
+  const [drawerRatio, setDrawerRatio] = useState<number>(initialPrefs.drawerRatio)
+  const [drawerTab, setDrawerTab] = useState<VideoDrawerTab>(initialPrefs.drawerTab)
   const [compactActiveView, setCompactActiveView] = useState<'video' | 'notes'>('video')
-  const [autoPauseOnBookmark, setAutoPauseOnBookmark] = useState(true)
+  const [autoPauseOnBookmark, setAutoPauseOnBookmark] = useState(initialPrefs.autoPauseOnBookmark)
   const [notesState, setNotesState] = useState<VideoNotesState | null>(null)
   const [loadingNotes, setLoadingNotes] = useState(true)
   const [savingBookmark, setSavingBookmark] = useState(false)
@@ -240,8 +245,39 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
     title: string
   } | null>(null)
 
+  const playbackRateRef = useRef(playbackRate)
+  playbackRateRef.current = playbackRate
+  const volumeRef = useRef(volume)
+  volumeRef.current = volume
+  const mutedRef = useRef(muted)
+  mutedRef.current = muted
+
   const sessionUrl = document.documentKind === 'video' ? document.session.url : ''
   const preferredProjectId = document.projectId ?? selectedProjectId ?? undefined
+
+  // Persist user-level player preferences across video switches, tab switches, and restarts.
+  useEffect(() => {
+    writeStoredVideoPreferences({
+      drawerOpen,
+      drawerRatio,
+      drawerTab,
+      volume,
+      muted,
+      subtitlesEnabled,
+      subtitleSize,
+      audioGain,
+      monoAudio,
+      autoPauseOnBookmark
+    })
+  }, [audioGain, autoPauseOnBookmark, drawerOpen, drawerRatio, drawerTab, monoAudio, muted, subtitleSize, subtitlesEnabled, volume])
+
+  // Apply persisted volume/mute whenever the <video> element mounts (or recovers from an error).
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video) return
+    video.volume = volumeRef.current
+    video.muted = mutedRef.current
+  }, [videoError])
 
   const subtitleTracks = useMemo<VideoSubtitleTrack[]>(() => {
     const discovered: VideoSubtitleTrack[] = notesState?.subtitleTracks && notesState.subtitleTracks.length > 0
@@ -372,16 +408,34 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
 
   const persistPlayback = useCallback((force = false, finished = false): void => {
     const video = videoRef.current
-    if (!video || !Number.isFinite(video.currentTime)) return
+    const srcMatches = Boolean(video && video.getAttribute('src') === sessionUrl)
+    let rawTime: number
+    let videoDuration: number
+    let rate: number
+    if (video && srcMatches && Number.isFinite(video.currentTime)) {
+      rawTime = video.currentTime
+      videoDuration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0
+      rate = video.playbackRate || playbackRateRef.current || 1
+      liveSnapshotRef.current = {
+        fileId: document.id,
+        currentTime: rawTime,
+        duration: videoDuration,
+        playbackRate: rate
+      }
+    } else if (liveSnapshotRef.current.fileId === document.id) {
+      rawTime = liveSnapshotRef.current.currentTime
+      videoDuration = liveSnapshotRef.current.duration
+      rate = liveSnapshotRef.current.playbackRate || playbackRateRef.current || 1
+    } else {
+      return
+    }
     const now = Date.now()
-    const videoDuration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0
     const nearEnd = finished || (
-      videoDuration >= 20 && video.currentTime / videoDuration >= 0.97
+      videoDuration >= 20 && rawTime / videoDuration >= 0.97
     ) || (
-      videoDuration > 4 && videoDuration - video.currentTime <= 2.5
+      videoDuration > 4 && videoDuration - rawTime <= 2.5
     )
-    const position = nearEnd ? 0 : video.currentTime
-    const rate = video.playbackRate || 1
+    const position = nearEnd ? 0 : rawTime
     const prev = lastSavedPlaybackRef.current
     if (!force && now - prev.at < 2_000 && Math.abs(position - prev.position) < 2 && rate === prev.rate) {
       return
@@ -392,7 +446,7 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
       positionSeconds: position,
       playbackRate: rate
     })
-  }, [document.id])
+  }, [document.id, sessionUrl])
 
   // Prevent macOS display sleep only while this video is actively playing.
   useEffect(() => {
@@ -526,17 +580,31 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
     }
   }, [activeCues, bookmarks])
 
+  const syncActiveIndicatorsRef = useRef(syncActiveIndicators)
+  syncActiveIndicatorsRef.current = syncActiveIndicators
+  const revealFullscreenHudRef = useRef(revealFullscreenHud)
+  revealFullscreenHudRef.current = revealFullscreenHud
+
   const seekTo = useCallback((startSeconds: number, endSeconds?: number): void => {
     const video = videoRef.current
     const safeStart = Math.max(0, Number.isFinite(startSeconds) ? startSeconds : 0)
-    if (!video || video.readyState < 1) {
-      pendingSeekRef.current = { startSeconds: safeStart, endSeconds }
+    const readyForCurrentVideo = Boolean(
+      video && video.readyState >= 1 && loadedSessionUrlRef.current === sessionUrl
+    )
+    if (!video || !readyForCurrentVideo) {
+      pendingSeekRef.current = { fileId: document.id, startSeconds: safeStart, endSeconds }
       return
     }
     const maxTime = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : safeStart
     const clamped = Math.min(safeStart, maxTime)
     video.currentTime = clamped
-    syncActiveIndicators(clamped)
+    liveSnapshotRef.current = {
+      fileId: document.id,
+      currentTime: clamped,
+      duration: Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0,
+      playbackRate: video.playbackRate || playbackRateRef.current || 1
+    }
+    syncActiveIndicatorsRef.current(clamped)
     if (endSeconds !== undefined && endSeconds > clamped) {
       setLoopRange({
         startSeconds: clamped,
@@ -546,7 +614,7 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
     } else {
       setLoopRange(null)
     }
-  }, [syncActiveIndicators])
+  }, [document.id, sessionUrl])
 
   // Register VideoDocument runtime so Markdown #t= deep links can seek directly into it.
   useEffect(() => {
@@ -578,52 +646,107 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
     }
   }, [document.id, preferredProjectId, notesSyncVersion])
 
-  // Restore saved playback position (unfinished files only) and honor pending auto-next playback.
+  // Reset per-video transient state on video switch (without unmounting VideoDocument or exiting fullscreen),
+  // restore saved playback position (unfinished files only), and honor pending auto-next playback.
   useEffect(() => {
     let active = true
+    const videoKey = `${document.id}:${sessionUrl}`
+    const isSwitch = previousVideoKeyRef.current !== null && previousVideoKeyRef.current !== videoKey
+    previousVideoKeyRef.current = videoKey
+
+    if (isSwitch) {
+      setPlaying(false)
+      setDuration(0)
+      setVideoDimensions({ width: 0, height: 0 })
+      setVideoError(null)
+      setNotesState(null)
+      setLoadingNotes(true)
+      setSelectedTrackId('')
+      setExternalTracks([])
+      setSubtitleOffsetSeconds(0)
+      setUpNextCountdown(null)
+      setPlaybackQuality(null)
+      setLoopRange(null)
+      setClipMark({ inSeconds: null, outSeconds: null })
+      setZoom(1)
+      setRotation(0)
+      setPan({ x: 0, y: 0 })
+      setActiveBookmarkId(null)
+      setActiveCueIndex(-1)
+      setEmptyCtaSecond(0)
+      setFilterQuery('')
+      setColorFilter('all')
+      setComposer(null)
+      setFullscreenQuickBookmark(null)
+      loadedSessionUrlRef.current = null
+      if (window.document.fullscreenElement) {
+        revealFullscreenHudRef.current()
+      }
+    }
+
+    lastSavedPlaybackRef.current = { position: 0, rate: 1, at: 0 }
+    liveSnapshotRef.current = { fileId: document.id, currentTime: 0, duration: 0, playbackRate: 1 }
+    if (pendingSeekRef.current && pendingSeekRef.current.fileId !== document.id) {
+      pendingSeekRef.current = null
+    }
+    pendingAutoPlayRef.current = null
+
     const pendingAutoPlay = consumePendingVideoAutoPlay(document.id)
     setResumedBannerSeconds(null)
 
-    const startAutoPlayWhenReady = (): void => {
+    if (pendingAutoPlay) {
+      pendingAutoPlayRef.current = document.id
+      if (pendingAutoPlay.playbackRate !== undefined) {
+        setPlaybackRate(pendingAutoPlay.playbackRate)
+        playbackRateRef.current = pendingAutoPlay.playbackRate
+      }
+    }
+
+    const attemptAutoPlayIfReady = (): void => {
       const video = videoRef.current
-      if (!video) return
-      const attempt = (): void => {
+      if (!video || pendingAutoPlayRef.current !== document.id) return
+      if (loadedSessionUrlRef.current === sessionUrl && video.readyState >= 1) {
+        pendingAutoPlayRef.current = null
         void video.play().catch(() => undefined)
       }
-      if (video.readyState >= 1) attempt()
-      else video.addEventListener('canplay', attempt, { once: true })
     }
 
     void window.liresearch.video.getPlaybackState(document.id).then((result) => {
       if (!active) return
       const saved = result.ok ? result.value : null
       const effectiveRate = saved?.playbackRate ?? pendingAutoPlay?.playbackRate ?? 1
-      if (effectiveRate !== 1 || saved?.playbackRate !== undefined) {
-        setPlaybackRate(effectiveRate)
-        if (videoRef.current) videoRef.current.playbackRate = effectiveRate
-      }
-      if (saved && !pendingSeekRef.current && saved.positionSeconds > 1) {
-        pendingSeekRef.current = { startSeconds: saved.positionSeconds }
-        if (videoRef.current && videoRef.current.readyState >= 1) {
+      setPlaybackRate(effectiveRate)
+      playbackRateRef.current = effectiveRate
+      liveSnapshotRef.current.playbackRate = effectiveRate
+      if (videoRef.current) videoRef.current.playbackRate = effectiveRate
+
+      const hasExplicitSeek = pendingSeekRef.current?.fileId === document.id
+      if (saved && !hasExplicitSeek && saved.positionSeconds > 1) {
+        const readyForCurrentVideo = Boolean(
+          videoRef.current && videoRef.current.readyState >= 1 && loadedSessionUrlRef.current === sessionUrl
+        )
+        if (readyForCurrentVideo && videoRef.current) {
           const maxDur = videoRef.current.duration || saved.positionSeconds
           const clamped = Math.min(saved.positionSeconds, maxDur)
           if (maxDur <= 0 || clamped / maxDur < 0.97) {
             videoRef.current.currentTime = clamped
-            syncActiveIndicators(clamped)
+            liveSnapshotRef.current.currentTime = clamped
+            syncActiveIndicatorsRef.current(clamped)
             setResumedBannerSeconds(clamped)
           }
           pendingSeekRef.current = null
         } else {
+          pendingSeekRef.current = { fileId: document.id, startSeconds: saved.positionSeconds }
           setResumedBannerSeconds(saved.positionSeconds)
         }
       }
-      if (pendingAutoPlay) startAutoPlayWhenReady()
+      if (pendingAutoPlay) attemptAutoPlayIfReady()
     })
     return () => {
       active = false
       persistPlayback(true)
     }
-  }, [consumePendingVideoAutoPlay, document.id, persistPlayback, syncActiveIndicators])
+  }, [consumePendingVideoAutoPlay, document.id, persistPlayback, sessionUrl])
 
   // Track fullscreen state cleanly.
   useEffect(() => {
@@ -1264,11 +1387,6 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
       setDrawerRatio(drag.pendingRatio)
       drag.pendingRatio = null
     }
-    try {
-      window.localStorage.setItem(DRAWER_RATIO_STORAGE_KEY, String(drawerRatio))
-    } catch {
-      // Ignore storage persistence errors.
-    }
   }
 
   // Stage pan pointer handlers when zoomed > 1x.
@@ -1575,25 +1693,51 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
                 onDoubleClick={toggleFullscreen}
                 onLoadedMetadata={(event) => {
                   const video = event.currentTarget
+                  loadedSessionUrlRef.current = sessionUrl
                   setVideoError(null)
-                  if (Number.isFinite(video.duration) && video.duration > 0) setDuration(video.duration)
+                  const nextDuration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0
+                  if (nextDuration > 0) setDuration(nextDuration)
                   if (video.videoWidth && video.videoHeight) {
                     setVideoDimensions({ width: video.videoWidth, height: video.videoHeight })
                   }
-                  video.playbackRate = playbackRate
-                  if (pendingSeekRef.current) {
+                  video.volume = volumeRef.current
+                  video.muted = mutedRef.current
+                  video.playbackRate = playbackRateRef.current
+                  liveSnapshotRef.current = {
+                    fileId: document.id,
+                    currentTime: video.currentTime || 0,
+                    duration: nextDuration,
+                    playbackRate: playbackRateRef.current
+                  }
+                  if (pendingSeekRef.current && pendingSeekRef.current.fileId === document.id) {
                     const { startSeconds, endSeconds } = pendingSeekRef.current
                     pendingSeekRef.current = null
-                    const clamped = Math.min(startSeconds, video.duration || startSeconds)
-                    video.currentTime = clamped
-                    syncActiveIndicators(clamped)
-                    if (endSeconds !== undefined && endSeconds > clamped) {
-                      setLoopRange({
-                        startSeconds: clamped,
-                        endSeconds: Math.min(endSeconds, video.duration || endSeconds),
-                        label: formatVideoTimeRange(clamped, endSeconds)
-                      })
+                    const clamped = Math.min(startSeconds, nextDuration || startSeconds)
+                    if (endSeconds === undefined && nextDuration >= 20 && clamped / nextDuration >= 0.97) {
+                      setResumedBannerSeconds(null)
+                    } else {
+                      video.currentTime = clamped
+                      liveSnapshotRef.current.currentTime = clamped
+                      syncActiveIndicatorsRef.current(clamped)
+                      if (endSeconds !== undefined && endSeconds > clamped) {
+                        setLoopRange({
+                          startSeconds: clamped,
+                          endSeconds: Math.min(endSeconds, nextDuration || endSeconds),
+                          label: formatVideoTimeRange(clamped, endSeconds)
+                        })
+                      }
                     }
+                  }
+                  if (pendingAutoPlayRef.current === document.id) {
+                    pendingAutoPlayRef.current = null
+                    void video.play().catch(() => undefined)
+                  }
+                }}
+                onCanPlay={(event) => {
+                  const video = event.currentTarget
+                  if (loadedSessionUrlRef.current === sessionUrl && pendingAutoPlayRef.current === document.id) {
+                    pendingAutoPlayRef.current = null
+                    void video.play().catch(() => undefined)
                   }
                 }}
                 onDurationChange={(event) => {
@@ -1602,6 +1746,7 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
                 }}
                 onLoadedData={(event) => {
                   const video = event.currentTarget
+                  loadedSessionUrlRef.current = sessionUrl
                   if (Number.isFinite(video.duration) && video.duration > 0) setDuration(video.duration)
                   if (video.videoWidth && video.videoHeight) {
                     setVideoDimensions({ width: video.videoWidth, height: video.videoHeight })
@@ -1645,7 +1790,7 @@ export function VideoDocument({ document }: DocumentAdapterProps): React.JSX.Ele
               >
                 {subtitleBlobUrl && (
                   <track
-                    key={activeTrack?.id ?? 'sub'}
+                    key={`${document.id}:${activeTrack?.id ?? 'sub'}`}
                     kind="subtitles"
                     label={activeTrack?.label ?? 'Subtitles'}
                     src={subtitleBlobUrl}

@@ -168,6 +168,23 @@ export const VideoTimeline = memo(function VideoTimeline({
     }
   }, [paintBuffered, paintProgress, playing, videoRef])
 
+  // Reset preview thumbnail & buffered bar cleanly when switching videos on a persistent timeline.
+  useEffect(() => {
+    setThumbnailReady(false)
+    setHoverPreview(null)
+    setDragRange(null)
+    setDraggingPin(null)
+    pendingPreviewTimeRef.current = null
+    if (previewTimerRef.current) {
+      window.clearTimeout(previewTimerRef.current)
+      previewTimerRef.current = undefined
+    }
+    if (bufferedFillRef.current) bufferedFillRef.current.style.transform = 'scaleX(0)'
+    if (progressFillRef.current) progressFillRef.current.style.transform = 'scaleX(0)'
+    if (thumbRef.current) thumbRef.current.style.transform = 'translate3d(0px, -50%, 0)'
+    if (timecodeRef.current) timecodeRef.current.textContent = '00:00'
+  }, [sessionUrl, timecodeRef])
+
   // Cleanup preview throttle timer.
   useEffect(() => {
     return () => {
